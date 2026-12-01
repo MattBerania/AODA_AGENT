@@ -241,6 +241,50 @@ function formControlMayHaveName(control: Element, nodes: Element[], labels: Elem
  * Source-based accessibility checks on supported static markup.
  * Positions refer to the original source using UTF-16 editor coordinates.
  */
+function hasDescendantTag(root: Element, tagName: string): boolean {
+  const pending: Node[] = [...root.childNodes];
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    if (!("tagName" in node)) continue;
+    if (node.tagName === tagName) return true;
+    for (const child of node.childNodes) pending.push(child);
+  }
+  return false;
+}
+
+function hasCaptionsTrack(video: Element): boolean {
+  const pending: Node[] = [...video.childNodes];
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    if (!("tagName" in node)) continue;
+    if (
+      node.tagName === "track" &&
+      node.attrs.some(({ name, value }) => name === "kind" && value.trim().toLowerCase() === "captions")
+    ) {
+      return true;
+    }
+    for (const child of node.childNodes) pending.push(child);
+  }
+  return false;
+}
+
+function isNativelyFocusable(node: Element): boolean {
+  if (node.attrs.some(({ name }) => name === "disabled")) return false;
+  if (["button", "select", "textarea", "iframe"].includes(node.tagName)) return true;
+  if (node.tagName === "input") {
+    const type = node.attrs.find(({ name }) => name === "type")?.value.trim().toLowerCase();
+    return type !== "hidden";
+  }
+  if (node.tagName === "a") {
+    return node.attrs.some(({ name }) => name === "href");
+  }
+  return false;
+}
+
+/**
+- Source-based accessibility checks on supported static markup.
+- Positions refer to the original source using UTF-16 editor coordinates.
+ */
 function analyzeSource(source: string, fileUri: string): ScanOutcome {
   // Mask only Razor files. The copy has the original length and line endings,
   // so parser locations and occurrence IDs still refer to the original source.
@@ -265,57 +309,16 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
 
   const issues: AccessibilityIssue[] = [];
   const seen = new Set<string>();
-  for (const node of nodes) {
-    if (!["p", "img", "button", "a", "html", "iframe", "input", "select", "textarea"].includes(node.tagName) || node.namespaceURI !== htmlNamespace) continue;
-    let location = node.sourceCodeLocation?.startTag;
-    // In particular, an implicit html element has no source-backed opening tag.
-    if (!location || isExcluded(node)) continue;
-    let ruleId: string;
-    let message: string;
-    if (node.tagName === "p") {
-      if (!checkContrast) continue;
-      const contrast = findInlineContrast(source, node);
-      if (!contrast) continue;
-      ruleId = INLINE_TEXT_CONTRAST_RULE_ID;
-      ({ location, message } = contrast);
-    } else if (node.tagName === "img") {
-      // Presence suffices for alt: alt="" can mean decorative.
-      if (node.attrs.some(({ name }) => name === "alt") || hasNamingAttribute(node)) continue;
-      ruleId = "image-text-alternative";
-      message = "Image has no recognized text alternative. ";
-    } else if (node.tagName === "button") {
-      if (buttonMayHaveName(node, nodes)) continue;
-      ruleId = "button-name";
-      message = "Button has no recognized accessible name. ";
-    } else if (node.tagName === "a") {
-      if (!node.attrs.some(({ name }) => name === "href") || mayHaveNameFromContent(node)) continue;
-      ruleId = "link-name";
-      message = "Link has no recognized accessible name. ";
-    } else if (node.tagName === "iframe") {
-      // Iframe fallback text and the embedded document do not name the frame.
-      if (hasNamingAttribute(node)) continue;
-      // Changed roles or dynamic visibility require runtime interpretation.
-      if (node.attrs.some(({ name, value }) =>
-        name === "role" || (name === "aria-hidden" && value.includes("@")),
-      )) continue;
-      ruleId = "iframe-name";
-      message = "Iframe has no recognized accessible name. ";
-    } else if (["input", "select", "textarea"].includes(node.tagName)) {
-      if (!isSupportedFormControl(node) || formControlMayHaveName(node, nodes, labels)) continue;
-      ruleId = "form-control-name";
-      message = "Form control has no recognized label or naming attribute. ";
-    } else {
-      const language = node.attrs.find(({ name }) => name === "lang");
-      // Recognize nonblank declarations, including simple dynamic Razor values.
-      // Language-tag validity and correspondence to page content are not checked.
-      if (language && language.value.trim() !== "") continue;
-      ruleId = "document-language";
-      message = "Explicit HTML element has no non-empty lang declaration. ";
-    }
+
+  function addIssue(
+    ruleId: string,
+    location: { startOffset: number; endOffset: number; startLine: number; startCol: number; endLine: number; endCol: number },
+    message: string,
+  ) {
     const rule = getRule(ruleId);
     if (!rule) throw new Error(`Missing ${ruleId} rule metadata`);
     const id = JSON.stringify([fileUri, rule.id, location.startOffset, location.endOffset]);
-    if (seen.has(id)) continue;
+    if (seen.has(id)) return;
     seen.add(id);
     issues.push({
       id,
@@ -334,9 +337,207 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
       wcagCriteria: rule.wcagCriteria,
     });
   }
-  // Stack traversal and HTML tree correction need not preserve source order.
-  return { status: "analyzed", issues: issues.sort((a, b) => a.range.startLine - b.range.startLine ||
-    a.range.startCharacter - b.range.startCharacter) };
+
+  // 1. Element-level checks
+  for (const node of nodes) {
+    if (node.namespaceURI !== htmlNamespace) continue;
+    const startTag = node.sourceCodeLocation?.startTag;
+    if (!startTag) continue;
+
+    // Rule: aria-hidden-focusable (must run before isExcluded, which skips aria-hidden="true")
+    const isAriaHidden = node.attrs.some(({ name, value }) =>
+      name === "aria-hidden" && value.trim().toLowerCase() === "true",
+    );
+    if (isAriaHidden && !node.attrs.some(({ name }) => name === "hidden" || name === "runat" || name.startsWith("asp-"))) {
+      const tabIndexAttr = node.attrs.find(({ name }) => name === "tabindex")?.value.trim();
+      const tabIndexNum = tabIndexAttr !== undefined && /^-?\d+$/.test(tabIndexAttr) ? Number(tabIndexAttr) : undefined;
+      const focusable =
+        (tabIndexNum !== undefined && tabIndexNum >= 0) ||
+        (tabIndexNum === undefined && isNativelyFocusable(node));
+      if (focusable) {
+        addIssue("aria-hidden-focusable", startTag, 'Focusable element has aria-hidden="true". ');
+      }
+    }
+
+    // Rule: meta-viewport-zoom
+    if (node.tagName === "meta") {
+      const isViewport = node.attrs.some(({ name, value }) =>
+        name === "name" && value.trim().toLowerCase() === "viewport",
+      );
+      const content = node.attrs.find(({ name }) => name === "content")?.value ?? "";
+      if (isViewport && content) {
+        const blocksZoom = /user-scalable\s*=\s*(no|0)\b/i.test(content);
+        const maxScaleMatch = /maximum-scale\s*=\s*([0-9]*\.?[0-9]+)/i.exec(content);
+        const lowMaxScale = maxScaleMatch ? Number(maxScaleMatch[1]) < 2 : false;
+        if (blocksZoom || lowMaxScale) {
+          addIssue("meta-viewport-zoom", startTag, "Viewport meta tag restricts text scaling. ");
+        }
+      }
+      continue;
+    }
+
+    if (isExcluded(node)) continue;
+
+    // Rule: tabindex-positive
+    const tabIndexVal = node.attrs.find(({ name }) => name === "tabindex")?.value.trim();
+    if (tabIndexVal && /^\d+$/.test(tabIndexVal) && Number(tabIndexVal) > 0) {
+      addIssue("tabindex-positive", startTag, `Element uses positive tabindex="${tabIndexVal}". `);
+    }
+
+    // Rule: clickable-non-interactive
+    if ((node.tagName === "div" || node.tagName === "span") && node.attrs.some(({ name }) => name === "onclick")) {
+      const hasTabIndex = node.attrs.some(({ name }) => name === "tabindex");
+      const hasRole = node.attrs.some(({ name, value }) => name === "role" && value.trim() !== "");
+      if (!hasTabIndex || !hasRole) {
+        addIssue("clickable-non-interactive", startTag, `Clickable <${node.tagName}> is missing keyboard support (tabindex/role). `);
+      }
+    }
+
+    // Rule: empty-heading
+    if (/^h[1-6]$/.test(node.tagName)) {
+      if (!mayHaveNameFromContent(node)) {
+        addIssue("empty-heading", startTag, `Heading <${node.tagName}> has no discernible text. `);
+      }
+      continue;
+    }
+
+    // Rule: table-headers
+    if (node.tagName === "table") {
+      if (hasDescendantTag(node, "td") && !hasDescendantTag(node, "th")) {
+        addIssue("table-headers", startTag, "Data table has no <th> header cells. ");
+      }
+      continue;
+    }
+
+    // Rule: media-captions
+    if (node.tagName === "video") {
+      if (!hasCaptionsTrack(node)) {
+        addIssue("media-captions", startTag, 'Video element has no <track kind="captions"> element. ');
+      }
+      continue;
+    }
+
+    // Original 7 rules
+    if (!["p", "img", "button", "a", "html", "iframe", "input", "select", "textarea"].includes(node.tagName)) continue;
+    let location = startTag;
+    let ruleId: string;
+    let message: string;
+    if (node.tagName === "p") {
+      if (!checkContrast) continue;
+      const contrast = findInlineContrast(source, node);
+      if (!contrast) continue;
+      ruleId = INLINE_TEXT_CONTRAST_RULE_ID;
+      ({ location, message } = contrast);
+    } else if (node.tagName === "img") {
+      if (node.attrs.some(({ name }) => name === "alt") || hasNamingAttribute(node)) continue;
+      ruleId = "image-text-alternative";
+      message = "Image has no recognized text alternative. ";
+    } else if (node.tagName === "button") {
+      if (buttonMayHaveName(node, nodes)) continue;
+      ruleId = "button-name";
+      message = "Button has no recognized accessible name. ";
+    } else if (node.tagName === "a") {
+      if (!node.attrs.some(({ name }) => name === "href") || mayHaveNameFromContent(node)) continue;
+      ruleId = "link-name";
+      message = "Link has no recognized accessible name. ";
+    } else if (node.tagName === "iframe") {
+      if (hasNamingAttribute(node)) continue;
+      if (node.attrs.some(({ name, value }) =>
+        name === "role" || (name === "aria-hidden" && value.includes("@")),
+      )) continue;
+      ruleId = "iframe-name";
+      message = "Iframe has no recognized accessible name. ";
+    } else if (["input", "select", "textarea"].includes(node.tagName)) {
+      if (!isSupportedFormControl(node) || formControlMayHaveName(node, nodes, labels)) continue;
+      ruleId = "form-control-name";
+      message = "Form control has no recognized label or naming attribute. ";
+    } else {
+      const language = node.attrs.find(({ name }) => name === "lang");
+      if (language && language.value.trim() !== "") continue;
+      ruleId = "document-language";
+      message = "Explicit HTML element has no non-empty lang declaration. ";
+    }
+    addIssue(ruleId, location, message);
+  }
+
+  // 2. Document-level & multi-element checks
+
+  // Rule: document-title (only when an explicit <head> exists)
+  const explicitHead = nodes.find(
+    (node) => node.namespaceURI === htmlNamespace && node.tagName === "head" && node.sourceCodeLocation?.startTag,
+  );
+  if (explicitHead && !isExcluded(explicitHead)) {
+    const hasValidTitle = nodes.some((node) =>
+      node.namespaceURI === htmlNamespace &&
+      node.tagName === "title" &&
+      node.childNodes.some((child) => "value" in child && child.value.trim() !== ""),
+    );
+    if (!hasValidTitle) {
+      addIssue("document-title", explicitHead.sourceCodeLocation!.startTag!, "Document <head> is missing a non-empty <title>. ");
+    }
+  }
+
+  // Rule: landmark-main (only when an explicit <body> exists)
+  const explicitBody = nodes.find(
+    (node) => node.namespaceURI === htmlNamespace && node.tagName === "body" && node.sourceCodeLocation?.startTag,
+  );
+  if (explicitBody && !isExcluded(explicitBody)) {
+    const hasMain = nodes.some((node) =>
+      node.namespaceURI === htmlNamespace &&
+      !isExcluded(node) &&
+      (node.tagName === "main" ||
+        node.attrs.some(({ name, value }) => name === "role" && value.trim().toLowerCase() === "main")),
+    );
+    if (!hasMain) {
+      addIssue("landmark-main", explicitBody.sourceCodeLocation!.startTag!, 'Document <body> has no <main> landmark or role="main". ');
+    }
+  }
+
+  // Rule: heading-order (check in document source order)
+  const headings = nodes
+    .filter((node) =>
+      node.namespaceURI === htmlNamespace &&
+      /^h[1-6]$/.test(node.tagName) &&
+      !!node.sourceCodeLocation?.startTag &&
+      !isExcluded(node),
+    )
+    .sort((a, b) => a.sourceCodeLocation!.startTag!.startOffset - b.sourceCodeLocation!.startTag!.startOffset);
+
+  let prevHeadingLevel = 0;
+  for (const heading of headings) {
+    const level = Number(heading.tagName[1]);
+    if (prevHeadingLevel > 0 && level > prevHeadingLevel + 1) {
+      addIssue(
+        "heading-order",
+        heading.sourceCodeLocation!.startTag!,
+        `Heading level skipped from <h${prevHeadingLevel}> to <h${level}>. `,
+      );
+    }
+    prevHeadingLevel = level;
+  }
+
+  // Rule: duplicate-id
+  const idGroups = new Map<string, Element[]>();
+  for (const node of nodes) {
+    if (node.namespaceURI !== htmlNamespace || !node.sourceCodeLocation?.startTag || isExcluded(node)) continue;
+    const idVal = node.attrs.find(({ name }) => name === "id")?.value.trim();
+    if (!idVal || idVal.includes("@")) continue;
+    const list = idGroups.get(idVal) ?? [];
+    list.push(node);
+    idGroups.set(idVal, list);
+  }
+  for (const [idVal, group] of idGroups.entries()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => a.sourceCodeLocation!.startTag!.startOffset - b.sourceCodeLocation!.startTag!.startOffset);
+    for (const dup of group.slice(1)) {
+      addIssue("duplicate-id", dup.sourceCodeLocation!.startTag!, `Duplicate id="${idVal}" found in document. `);
+    }
+  }
+
+  return {
+    status: "analyzed",
+    issues: issues.sort((a, b) => a.range.startLine - b.range.startLine || a.range.startCharacter - b.range.startCharacter),
+  };
 }
 
 export function scanAccessibilityOutcome(source: string, fileUri: string): ScanOutcome {

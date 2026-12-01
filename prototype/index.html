@@ -28,7 +28,7 @@
         <!-- HOME VIEW (Default) -->
         <div id="home-view" class="view-panel active">
             <div class="scrollable-content home-container">
-                <div class="aoda-summary-card">
+                <div id="aodaSummaryCard" class="aoda-summary-card">
                     <h3>AODA &amp; WCAG 2.0/2.2 Quick Guide</h3>
                     <p class="summary-intro">
                         Under Ontario's <strong>Accessibility for Ontarians with Disabilities Act (AODA)</strong>,
@@ -59,7 +59,7 @@
                                     aria-label="Toggle chat history"
                                     title="Chat history"
                                 >☰</button>
-                                <span>AODA Assistant</span>
+                                <span id="chatHeaderTitle">AODA Assistant</span>
                             </div>
                             <div class="chat-header-actions">
                                 <button
@@ -80,7 +80,7 @@
                         <div class="chat-body">
                             <aside id="chatHistoryDrawer" class="chat-history-drawer">
                                 <div class="history-drawer-header">
-                                    <span>Chat History</span>
+                                    <span id="chatHistoryTitle">Chat History</span>
                                 </div>
                                 <div id="chatSessionList" class="chat-session-list"></div>
                             </aside>

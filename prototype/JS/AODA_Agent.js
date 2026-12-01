@@ -5,12 +5,12 @@ document.addEventListener('DOMContentLoaded', () => {
     let activeSessionId = null;
     let requestId;
     let proposalId;
-    //VSCODE API FOR GITHUB COPILOT
+    let pendingUndoReload = false;
+
     const vscode = acquireVsCodeApi();
-
     const savedState = vscode.getState() || {};
+    let currentLang = savedState.lang || 'en';
 
-    //VIEWS
     const homeView = document.getElementById('home-view');
     const errorListView = document.getElementById('error-list-view');
     const detailChatView = document.getElementById('detail-chat-view');
@@ -20,16 +20,261 @@ document.addEventListener('DOMContentLoaded', () => {
     const chatSection = document.getElementById('chatSection');
     const homeChatMount = document.getElementById('home-chat-mount');
     const detailChatMount = document.getElementById('detail-chat-mount');
-    
-    //BUTTONS
+    const aodaSummaryCard = document.getElementById('aodaSummaryCard');
+
     const homeBtn = document.getElementById('homeBtn');
     const backBtn = document.getElementById('backBtn');
     const maximizeChatBtn = document.getElementById('maximizeChatBtn');
     const scanPageBtn = document.getElementById('scanPageBtn');
     const scanRepoBtn = document.getElementById('scanRepoBtn');
+    const langToggleBtn = document.getElementById('langToggleBtn');
     const undoBar = document.getElementById('undoBar');
     const undoLabel = document.getElementById('undoLabel');
     const undoFixBtn = document.getElementById('undoFixBtn');
+    const chatHeaderTitle = document.getElementById('chatHeaderTitle');
+    const chatHistoryTitle = document.getElementById('chatHistoryTitle');
+
+    const UI_STRINGS = {
+        en: {
+            home: 'Home',
+            scanPage: 'Scan Current Page',
+            scanRepo: 'Scan Repository',
+            back: '← Back to List',
+            fix: 'Fix',
+            preview: 'Preview',
+            hidePreview: 'Hide Preview',
+            copy: 'Copy',
+            copied: '✓ Copied!',
+            confirmFix: '✓ Confirm Fix',
+            viewFix: 'View Fix',
+            viewCode: 'View Code',
+            applying: 'Applying…',
+            undo: '↶ Undo',
+            undoing: 'Undoing…',
+            fixApplied: 'Fix applied',
+            lastFix: (label) => `Last fix: ${label}`,
+            fixReverted: 'Fix reverted.',
+            fixAll: (n) => `Fix All (${n})`,
+            currentPageLabel: 'the current page',
+            entireRepoLabel: 'the entire repository',
+            scanningPage: 'Scanning current page...',
+            scanningRepo: 'Scanning repository...',
+            rescanningPage: 'Re-scanning current page...',
+            rescanningRepo: 'Re-scanning repository...',
+            waitingScan: 'Waiting for scan results.',
+            noFindings: 'No findings to display in the Agent.',
+            noRepoFindings: 'No repository findings to display in the Agent. See Problems for scan diagnostics.',
+            originalCode: 'Original Code:',
+            suggestedFix: 'Copilot suggested fix:',
+            generatingFix: 'Generating AI code suggestion...',
+            sideBySide: 'Side-by-Side Preview',
+            before: 'Before',
+            after: 'After',
+            line: (n) => `Line ${n}`,
+            chatTitle: 'AODA Assistant',
+            chatHistory: 'Chat History',
+            chatPlaceholder: 'Ask about AODA, WCAG, or an issue...',
+            send: 'Send',
+            clear: 'Clear',
+            agentTyping: 'Agent is typing...',
+            noPastChats: 'No past chats yet.',
+            generalAoda: 'General AODA',
+            labels: { applied: 'Applied', verified: 'Verified', unverified: 'Unverified', rejected: 'Rejected', failed: 'Failed' },
+            summaryHtml: `
+                <h3>AODA &amp; WCAG 2.0/2.2 Quick Guide</h3>
+                <p class="summary-intro">
+                    Under Ontario's <strong>Accessibility for Ontarians with Disabilities Act (AODA)</strong>,
+                    public websites and web apps must meet <strong>WCAG 2.0 Level AA</strong> (with WCAG 2.2
+                    as the modern best-practice standard) based on four core principles—<strong>POUR</strong>:
+                </p>
+                <ul class="pour-list">
+                    <li><strong>Perceivable:</strong> Provide text alternatives (<code>alt</code>) for images, captions, and sufficient colour contrast.</li>
+                    <li><strong>Operable:</strong> Ensure all interactive controls work via keyboard navigation with clear focus states.</li>
+                    <li><strong>Understandable:</strong> Set page language (<code>lang</code>), pair inputs with <code>&lt;label&gt;</code>, and provide clear error messages.</li>
+                    <li><strong>Robust:</strong> Use valid semantic HTML and accessible names (<code>aria-label</code>, <code>title</code>) for buttons, links, and iframes.</li>
+                </ul>
+                <div class="aoda-sources">
+                    <span class="sources-label">Official Resources:</span>
+                    <a href="https://www.ontario.ca/page/how-make-websites-accessible" target="_blank" rel="noopener">Ontario AODA Web Guide</a>
+                    <a href="https://www.w3.org/WAI/WCAG22/quickref/" target="_blank" rel="noopener">WCAG 2.2 Quick Reference</a>
+                    <a href="https://www.w3.org/WAI/standards-guidelines/wcag/" target="_blank" rel="noopener">W3C WAI Overview</a>
+                </div>`
+        },
+        fr: {
+            home: 'Accueil',
+            scanPage: 'Analyser la page',
+            scanRepo: 'Analyser le dépôt',
+            back: '← Retour à la liste',
+            fix: 'Corriger',
+            preview: 'Aperçu',
+            hidePreview: 'Masquer l’aperçu',
+            copy: 'Copier',
+            copied: '✓ Copié !',
+            confirmFix: '✓ Confirmer la correction',
+            viewFix: 'Voir le rendu',
+            viewCode: 'Voir le code',
+            applying: 'Application…',
+            undo: '↶ Annuler',
+            undoing: 'Annulation…',
+            fixApplied: 'Correction appliquée',
+            lastFix: (label) => `Dernière correction : ${label}`,
+            fixReverted: 'Correction annulée.',
+            fixAll: (n) => `Tout corriger (${n})`,
+            currentPageLabel: 'la page actuelle',
+            entireRepoLabel: 'tout le dépôt',
+            scanningPage: 'Analyse de la page en cours...',
+            scanningRepo: 'Analyse du dépôt en cours...',
+            rescanningPage: 'Nouvelle analyse de la page...',
+            rescanningRepo: 'Nouvelle analyse du dépôt...',
+            waitingScan: 'En attente des résultats d’analyse.',
+            noFindings: 'Aucun problème d’accessibilité à afficher.',
+            noRepoFindings: 'Aucun problème trouvé dans le dépôt. Consultez l’onglet Problèmes pour les diagnostics.',
+            originalCode: 'Code original :',
+            suggestedFix: 'Correction suggérée par Copilot :',
+            generatingFix: 'Génération de la suggestion de code par l’IA...',
+            sideBySide: 'Aperçu côte à côte',
+            before: 'Avant',
+            after: 'Après',
+            line: (n) => `Ligne ${n}`,
+            chatTitle: 'Assistant AODA',
+            chatHistory: 'Historique',
+            chatPlaceholder: 'Posez une question sur la AODA, les WCAG ou un problème...',
+            send: 'Envoyer',
+            clear: 'Effacer',
+            agentTyping: 'L’agent écrit...',
+            noPastChats: 'Aucun historique de conversation.',
+            generalAoda: 'AODA général',
+            labels: { applied: 'Appliqué', verified: 'Vérifié', unverified: 'Non vérifié', rejected: 'Rejeté', failed: 'Échec' },
+            summaryHtml: `
+                <h3>Guide rapide AODA et WCAG 2.0/2.2</h3>
+                <p class="summary-intro">
+                    En vertu de la <strong>Loi sur l’accessibilité pour les personnes handicapées de l’Ontario (AODA)</strong>,
+                    les sites et applications Web publics doivent respecter les normes <strong>WCAG 2.0 niveau AA</strong>
+                    (avec WCAG 2.2 comme pratique exemplaire) selon quatre principes clés — <strong>POUR</strong> :
+                </p>
+                <ul class="pour-list">
+                    <li><strong>Perceptible :</strong> Fournir des textes de remplacement (<code>alt</code>) pour les images, des sous-titres et un contraste suffisant.</li>
+                    <li><strong>Utilisable :</strong> Assurer la navigation complète au clavier avec des indicateurs de focus clairs.</li>
+                    <li><strong>Compréhensible :</strong> Définir la langue de la page (<code>lang</code>), associer chaque champ à un <code>&lt;label&gt;</code> et afficher des messages d’erreur clairs.</li>
+                    <li><strong>Robuste :</strong> Utiliser du HTML sémantique valide et des noms accessibles (<code>aria-label</code>, <code>title</code>) pour les boutons, liens et cadres intégrés.</li>
+                </ul>
+                <div class="aoda-sources">
+                    <span class="sources-label">Ressources officielles :</span>
+                    <a href="https://www.ontario.ca/fr/page/comment-rendre-les-sites-web-accessibles" target="_blank" rel="noopener">Guide Web AODA de l’Ontario</a>
+                    <a href="https://www.w3.org/WAI/WCAG22/quickref/" target="_blank" rel="noopener">Référence rapide WCAG 2.2</a>
+                    <a href="https://www.w3.org/WAI/standards-guidelines/wcag/" target="_blank" rel="noopener">Aperçu W3C WAI</a>
+                </div>`
+        }
+    };
+
+    const RULE_FR = {
+        'image-text-alternative': {
+            category: 'Images',
+            title: 'Texte alternatif de l’image',
+            message: 'Les images doivent posséder un texte alternatif approprié afin que les utilisateurs de lecteurs d’écran puissent comprendre leur contenu ou leur fonction.'
+        },
+        'form-control-name': {
+            category: 'Formulaires',
+            title: 'Nom accessible du contrôle de formulaire',
+            message: 'Les contrôles de formulaire doivent posséder un nom accessible afin que les technologies d’assistance puissent identifier leur fonction.'
+        },
+        'button-name': {
+            category: 'Contrôles',
+            title: 'Nom accessible du bouton',
+            message: 'Les boutons doivent posséder un nom accessible qui communique leur fonction aux utilisateurs de technologies d’assistance.'
+        },
+        'link-name': {
+            category: 'Navigation',
+            title: 'Nom accessible du lien',
+            message: 'Les liens doivent posséder un nom accessible afin que les utilisateurs de technologies d’assistance puissent identifier leur destination.'
+        },
+        'document-language': {
+            category: 'Langue',
+            title: 'Langue du document',
+            message: 'Les pages Web doivent déclarer leur langue par défaut (attribut lang sur <html>) afin que les technologies d’assistance prononcent le contenu correctement.'
+        },
+        'iframe-name': {
+            category: 'Contenu intégré',
+            title: 'Nom accessible de l’iframe',
+            message: 'Les cadres intégrés (<iframe>) doivent posséder un nom accessible (attribut title) identifiant leur contenu ou leur fonction.'
+        },
+        'inline-text-contrast': {
+            category: 'Contraste',
+            title: 'Contraste du texte en ligne',
+            message: 'Le contraste entre la couleur du texte et l’arrière-plan est insuffisant selon WCAG 1.4.3 (niveau AA : 4,5:1 pour le texte normal, 3:1 pour le grand texte).'
+        },
+        'document-title': {
+            category: 'Structure',
+            title: 'Titre du document',
+            message: 'Les pages Web doivent contenir un élément <title> non vide décrivant le sujet ou l’objectif de la page.'
+        },
+        'heading-order': {
+            category: 'Structure',
+            title: 'Ordre hiérarchique des titres',
+            message: 'Les niveaux de titre doivent suivre un ordre séquentiel sans sauter de niveau (ex. passer de <h1> à <h3>).'
+        },
+        'empty-heading': {
+            category: 'Structure',
+            title: 'Titre vide',
+            message: 'Les titres doivent contenir un texte lisible afin que les technologies d’assistance puissent identifier la section.'
+        },
+        'landmark-main': {
+            category: 'Navigation',
+            title: 'Région principale (<main>) manquante',
+            message: 'Les pages doivent inclure une balise <main> (ou role="main") pour permettre d’accéder directement au contenu principal.'
+        },
+        'clickable-non-interactive': {
+            category: 'Clavier',
+            title: 'Élément cliquable inaccessible au clavier',
+            message: 'Les éléments non interactifs (<div>, <span>) avec un gestionnaire de clic doivent être remplacés par <button> ou recevoir tabindex="0" et un rôle ARIA.'
+        },
+        'tabindex-positive': {
+            category: 'Clavier',
+            title: 'Valeur tabindex positive',
+            message: 'Un tabindex supérieur à 0 perturbe l’ordre naturel de navigation au clavier.'
+        },
+        'duplicate-id': {
+            category: 'Structure',
+            title: 'Identifiant (id) en double',
+            message: 'Chaque attribut id doit être unique dans le document afin de ne pas briser les associations <label> et ARIA.'
+        },
+        'table-headers': {
+            category: 'Tableaux',
+            title: 'Tableau de données sans en-têtes',
+            message: 'Les tableaux de données doivent utiliser des cellules <th> (avec scope) pour associer les données à leurs en-têtes.'
+        },
+        'aria-hidden-focusable': {
+            category: 'Clavier',
+            title: 'Élément focalisable masqué aux lecteurs d’écran',
+            message: 'Un élément portant aria-hidden="true" ne doit pas être focalisable au clavier.'
+        },
+        'media-captions': {
+            category: 'Médias',
+            title: 'Vidéo sans piste de sous-titres',
+            message: 'Les éléments <video> doivent inclure une balise <track kind="captions"> pour les utilisateurs sourds ou malentendants.'
+        },
+        'meta-viewport-zoom': {
+            category: 'Contraste',
+            title: 'Le viewport bloque le zoom du texte',
+            message: 'Évitez user-scalable=no ou maximum-scale < 2 dans <meta name="viewport"> afin de permettre l’agrandissement du texte jusqu’à 200 %.'
+        }
+    };
+
+    function t(key, ...args) {
+        const val = UI_STRINGS[currentLang]?.[key] ?? UI_STRINGS.en[key];
+        return typeof val === 'function' ? val(...args) : val;
+    }
+
+    function getIssueText(issue) {
+        if (currentLang === 'fr' && RULE_FR[issue.ruleId]) {
+            return RULE_FR[issue.ruleId];
+        }
+        return {
+            category: issue.category,
+            title: issue.title,
+            message: issue.message
+        };
+    }
 
     function updateUndoBar(canUndo, label) {
         if (!undoBar || !undoBar.classList) return;
@@ -39,13 +284,28 @@ document.addEventListener('DOMContentLoaded', () => {
             undoBar.classList.add('hidden');
         }
         if (canUndo && undoLabel) {
-            undoLabel.textContent = label ? `Last fix: ${label}` : 'Fix applied';
+            undoLabel.textContent = label ? t('lastFix', label) : t('fixApplied');
+        }
+    }
+
+    function reloadActiveErrorAfterUndo(issues) {
+        if (!pendingUndoReload || !currentActiveError || !Array.isArray(issues)) return;
+        pendingUndoReload = false;
+
+        const updated = issues.find(ctx =>
+            ctx?.issue &&
+            ctx.issue.fileUri === currentActiveError.issue.fileUri &&
+            ctx.issue.ruleId === currentActiveError.issue.ruleId &&
+            ctx.issue.range.startLine === currentActiveError.issue.range.startLine
+        );
+        if (updated) {
+            loadErrorDetails(updated);
         }
     }
 
     undoFixBtn.addEventListener('click', () => {
         undoFixBtn.disabled = true;
-        undoFixBtn.textContent = 'Undoing…';
+        undoFixBtn.textContent = t('undoing');
         vscode.postMessage({ command: 'undoLastFix' });
     });
 
@@ -59,6 +319,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function showHomeView() {
         setActiveTab('home');
         currentActiveError = null;
+        pendingUndoReload = false;
         homeContainer.classList.remove('chat-maximized');
         detailContainer.classList.remove('chat-maximized');
         maximizeChatBtn.textContent = '⛶';
@@ -78,7 +339,7 @@ document.addEventListener('DOMContentLoaded', () => {
         homeView.classList.remove('active');
         detailChatView.classList.remove('active');
         errorListView.classList.add('active');
-        sidebarContent.innerHTML = '<p style="padding: 15px;"><em>Scanning current page...</em></p>';
+        sidebarContent.innerHTML = `<p style="padding: 15px;"><em>${escapeHTML(t('scanningPage'))}</em></p>`;
         vscode.postMessage({ command: 'scanCurrentPage' });
     });
 
@@ -87,19 +348,22 @@ document.addEventListener('DOMContentLoaded', () => {
         homeView.classList.remove('active');
         detailChatView.classList.remove('active');
         errorListView.classList.add('active');
-        sidebarContent.innerHTML = '<p style="padding: 15px;"><em>Scanning repository...</em></p>';
+        sidebarContent.innerHTML = `<p style="padding: 15px;"><em>${escapeHTML(t('scanningRepo'))}</em></p>`;
         vscode.postMessage({ command: 'scanRepository' });
     });
-    
+
     // 1. LISTEN FOR LIVE VS CODE DATA
     window.addEventListener('message', event => {
-        const message = event.data; 
+        const message = event.data;
         if (message.type === 'SCAN_RESULTS') {
+            if (pendingUndoReload) {
+                reloadActiveErrorAfterUndo(message.payload);
+            }
             if (activeTab !== 'page') return;
             populateSidebar(message.payload);
             if (message.status && message.status !== 'analyzed') {
                 sidebarContent.textContent = message.status === 'pending'
-                    ? 'Waiting for scan results.'
+                    ? t('waitingScan')
                     : 'Scan ' + message.status + '. ' + (message.reason || '');
             }
         }
@@ -116,7 +380,7 @@ document.addEventListener('DOMContentLoaded', () => {
             appendMessage(formattedReply, false);
             saveMessageToActiveSession(formattedReply, false);
         }
-       else if (message.type === 'FIX_RESPONSE') {
+        else if (message.type === 'FIX_RESPONSE') {
             if (requestId !== message.requestId || currentActiveError?.issue.id !== message.issueId) return;
             if (message.status === 'ready') {
                 proposalId = message.proposalId;
@@ -141,26 +405,44 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (message.status === 'done') {
                 if (activeTab === 'page') {
-                    sidebarContent.innerHTML = '<p style="padding: 15px;"><em>Re-scanning current page...</em></p>';
+                    sidebarContent.innerHTML = `<p style="padding: 15px;"><em>${escapeHTML(t('rescanningPage'))}</em></p>`;
                     vscode.postMessage({ command: 'scanCurrentPage' });
                 } else if (activeTab === 'repo') {
-                    sidebarContent.innerHTML = '<p style="padding: 15px;"><em>Re-scanning repository...</em></p>';
+                    sidebarContent.innerHTML = `<p style="padding: 15px;"><em>${escapeHTML(t('rescanningRepo'))}</em></p>`;
                     vscode.postMessage({ command: 'scanRepository' });
                 }
             }
         }
         else if (message.type === 'UNDO_RESULT') {
             undoFixBtn.disabled = false;
-            undoFixBtn.textContent = '↶ Undo';
+            undoFixBtn.textContent = t('undo');
             updateUndoBar(Boolean(message.canUndo), message.undoLabel);
 
             if (message.success) {
+                proposalId = undefined;
+
+                const button = document.getElementById('applyFixBtn');
+                const confirmBtn = document.getElementById('confirmPreviewFixBtn');
+                if (button) {
+                    button.disabled = false;
+                    button.textContent = t('fix');
+                }
+                if (confirmBtn) {
+                    confirmBtn.disabled = false;
+                    confirmBtn.textContent = t('confirmFix');
+                }
+
                 const statusEl = document.querySelector('.fix-status');
-                if (statusEl) statusEl.textContent = 'Fix reverted.';
-                if (activeTab === 'page') {
-                    vscode.postMessage({ command: 'scanCurrentPage' });
-                } else if (activeTab === 'repo') {
+                if (statusEl) statusEl.textContent = t('fixReverted');
+
+                if (currentActiveError && detailChatView.classList.contains('active')) {
+                    pendingUndoReload = true;
+                }
+
+                if (activeTab === 'repo') {
                     vscode.postMessage({ command: 'scanRepository' });
+                } else {
+                    vscode.postMessage({ command: 'scanCurrentPage' });
                 }
             }
         }
@@ -172,27 +454,32 @@ document.addEventListener('DOMContentLoaded', () => {
         else if (message.type === 'FIX_RESULT' && proposalId && proposalId === message.proposalId) {
             const button = document.getElementById('applyFixBtn');
             const confirmBtn = document.getElementById('confirmPreviewFixBtn');
-            const labels = { applied: 'Applied', verified: 'Verified', unverified: 'Unverified', rejected: 'Rejected', failed: 'Failed' };
+            const labels = t('labels');
             if (button) {
                 button.disabled = true;
-                button.textContent = labels[message.status];
+                button.textContent = labels[message.status] || message.status;
             }
             if (confirmBtn) {
                 confirmBtn.disabled = true;
-                confirmBtn.textContent = `✓ ${labels[message.status]}`;
+                confirmBtn.textContent = `✓ ${labels[message.status] || message.status}`;
             }
-            document.querySelector('.fix-status').textContent = message.message;
+            const statusEl = document.querySelector('.fix-status');
+            if (statusEl) statusEl.textContent = message.message;
             if (typeof message.canUndo === 'boolean') {
                 updateUndoBar(message.canUndo, message.undoLabel);
             }
-
         }
         else if (message.type === 'REPO_SCAN_RESULTS') {
             if (message.message) {
                 sidebarContent.innerHTML = `<p style="padding: 15px;">${escapeHTML(message.message)}</p>`;
             } else {
                 populateRepoSidebar(message.payload);
+                reloadActiveErrorAfterUndo(message.payload);
             }
+        }
+        else if (message.type === 'TOGGLE_LANGUAGE') {
+            currentLang = currentLang === 'en' ? 'fr' : 'en';
+            applyLanguage(true);
         }
     });
 
@@ -202,7 +489,9 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.type = 'button';
         btn.className = 'error-badge badge-btn';
         btn.textContent = issueIds.length;
-        btn.title = `Click to auto-fix ${issueIds.length} issue(s) in ${label}`;
+        btn.title = currentLang === 'fr'
+            ? `Cliquer pour corriger ${issueIds.length} problème(s) dans ${label}`
+            : `Click to auto-fix ${issueIds.length} issue(s) in ${label}`;
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -211,30 +500,28 @@ document.addEventListener('DOMContentLoaded', () => {
         return btn;
     }
 
-    // 2. DYNAMIC SIDEBAR GENERATION
     function populateSidebar(liveScanResults) {
         sidebarContent.innerHTML = '';
         const categories = {};
 
         if (!liveScanResults || liveScanResults.length === 0) {
-            sidebarContent.textContent = 'No findings to display in the Agent.';
+            sidebarContent.textContent = t('noFindings');
             return;
         }
 
         const allIssueIds = liveScanResults.filter(ctx => ctx?.issue).map(ctx => ctx.issue.id);
 
-        // Top "Fix All" bar for current page
         const pageToolbar = document.createElement('div');
         pageToolbar.className = 'repo-toolbar';
         const fixAllBtn = document.createElement('button');
         fixAllBtn.type = 'button';
         fixAllBtn.className = 'fix-all-btn';
-        fixAllBtn.textContent = `Fix All (${allIssueIds.length})`;
+        fixAllBtn.textContent = t('fixAll', allIssueIds.length);
         fixAllBtn.addEventListener('click', () => {
             vscode.postMessage({
                 command: 'batchFix',
                 issueIds: allIssueIds,
-                label: 'the current page'
+                label: t('currentPageLabel')
             });
         });
         pageToolbar.appendChild(fixAllBtn);
@@ -242,7 +529,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         liveScanResults.forEach(context => {
             if (!context?.issue) return;
-            const cat = context.issue.category;
+            const cat = getIssueText(context.issue).category;
             if (!categories[cat]) categories[cat] = [];
             categories[cat].push(context);
         });
@@ -265,7 +552,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ul.className = 'error-list';
             const issuesByTitle = {};
             contexts.forEach(ctx => {
-                const title = ctx.issue.title;
+                const title = getIssueText(ctx.issue).title;
                 if (!issuesByTitle[title]) issuesByTitle[title] = [];
                 issuesByTitle[title].push(ctx);
             });
@@ -311,34 +598,32 @@ document.addEventListener('DOMContentLoaded', () => {
         sidebarContent.innerHTML = '';
 
         if (!repoScanResults || repoScanResults.length === 0) {
-            sidebarContent.textContent = 'No repository findings to display in the Agent. See Problems for scan diagnostics.';
+            sidebarContent.textContent = t('noRepoFindings');
             return;
         }
 
         const allIssueIds = repoScanResults.filter(ctx => ctx.issue).map(ctx => ctx.issue.id);
 
-        // Top "Fix All" bar
         const repoToolbar = document.createElement('div');
         repoToolbar.className = 'repo-toolbar';
         const fixAllBtn = document.createElement('button');
         fixAllBtn.type = 'button';
         fixAllBtn.className = 'fix-all-btn';
-        fixAllBtn.textContent = `Fix All (${allIssueIds.length})`;
+        fixAllBtn.textContent = t('fixAll', allIssueIds.length);
         fixAllBtn.addEventListener('click', () => {
             vscode.postMessage({
                 command: 'batchFix',
                 issueIds: allIssueIds,
-                label: 'the entire repository'
+                label: t('entireRepoLabel')
             });
         });
         repoToolbar.appendChild(fixAllBtn);
         sidebarContent.appendChild(repoToolbar);
 
-        // Category -> Folder -> File -> Issues[]
         const tree = {};
         repoScanResults.forEach(ctx => {
             if (!ctx.issue) return;
-            const cat = ctx.issue.category || 'Other';
+            const cat = getIssueText(ctx.issue).category || 'Other';
             const folder = ctx.folderPath || 'Workspace';
             const file = ctx.fileName || 'Unknown File';
 
@@ -416,11 +701,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
                         const lineBadge = document.createElement('span');
                         lineBadge.className = 'repo-line-num';
-                        lineBadge.textContent = `Line ${lineNum}`;
+                        lineBadge.textContent = t('line', lineNum);
 
                         const codeLink = document.createElement('span');
                         codeLink.className = 'error-code-link';
-                        codeLink.textContent = snippet || ctx.issue.title;
+                        codeLink.textContent = snippet || getIssueText(ctx.issue).title;
 
                         li.appendChild(lineBadge);
                         li.appendChild(codeLink);
@@ -439,7 +724,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // 4. NAVIGATION & DETAILS
+    // 3. NAVIGATION & DETAILS
     function loadErrorDetails(context) {
         const isNewError = !currentActiveError || currentActiveError.issue.id !== context.issue.id;
         currentActiveError = context;
@@ -448,7 +733,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isNewError) {
             chatHistory.innerHTML = '';
         }
-        
+
         homeView.classList.remove('active');
         errorListView.classList.remove('active');
         detailChatView.classList.add('active');
@@ -458,19 +743,20 @@ document.addEventListener('DOMContentLoaded', () => {
         maximizeChatBtn.setAttribute('aria-label', 'Maximize Chat');
         maximizeChatBtn.title = 'Maximize Chat';
 
+        const issueText = getIssueText(context.issue);
         const errorDesc = document.querySelector('.error-description');
         errorDesc.innerHTML = `
-            <strong>${escapeHTML(context.issue.title)}</strong>
-            <p>${escapeHTML(context.issue.message)}</p>
+            <strong>${escapeHTML(issueText.title)}</strong>
+            <p>${escapeHTML(issueText.message)}</p>
             <div class="code-header">
-                <strong>Original Code:</strong>
+                <strong>${escapeHTML(t('originalCode'))}</strong>
             </div>
-            <p>${escapeHTML(context.issue.fileUri)} · Line ${context.issue.range.startLine + 1}</p>
+            <p>${escapeHTML(context.issue.fileUri)} · ${escapeHTML(t('line', context.issue.range.startLine + 1))}</p>
             <div class="code-block original-code">${escapeHTML(context.originalText)}</div>
         `;
 
         const codeDiff = document.querySelector('.code-diff-viewer');
-        codeDiff.innerHTML = "<em>Generating AI code suggestion...</em>";
+        codeDiff.innerHTML = `<em>${escapeHTML(t('generatingFix'))}</em>`;
 
         vscode.postMessage({
             command: 'generateFix',
@@ -504,22 +790,42 @@ document.addEventListener('DOMContentLoaded', () => {
             }).join('');
         }
 
+        function buildVisualPreviewDoc(sourceText, hlStart, hlEnd) {
+            const styleBlocks = (sourceText.match(/<style[\s\S]*?<\/style>/gi) || []).join('\n');
+            const lines = sourceText.split(/\r?\n/);
+            const snippet = lines.slice(hlStart, hlEnd + 1).join('\n')
+                .replace(/<script[\s\S]*?<\/script>/gi, '');
+
+            return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<style>
+  body { margin: 0; padding: 14px; font-family: system-ui, -apple-system, sans-serif; background: #ffffff; color: #111111; }
+  img { max-width: 100%; height: auto; }
+</style>
+${styleBlocks}
+</head>
+<body>${snippet}</body>
+</html>`;
+        }
+
         const leftLines = buildDiffLines(leftSource, startLine, endLine, 'diff-removed');
         const rightLines = buildDiffLines(rightSource, startLine, newEndLine, 'diff-added');
 
         codeDiff.innerHTML = `
             <div class="code-header">
-                <strong>Copilot suggested fix:</strong>
+                <strong>${escapeHTML(t('suggestedFix'))}</strong>
                 <div class="code-actions">
-                    <button id="applyFixBtn" class="copy-btn generate-btn" title="Apply fix directly to code">
-                        Fix
+                    <button id="applyFixBtn" class="copy-btn generate-btn" title="${escapeHTML(t('fix'))}">
+                        ${escapeHTML(t('fix'))}
                     </button>
-                    <button id="previewFixBtn" class="copy-btn" title="Preview side-by-side comparison">
-                        Preview
+                    <button id="previewFixBtn" class="copy-btn" title="${escapeHTML(t('preview'))}">
+                        ${escapeHTML(t('preview'))}
                     </button>
-                    <button id="copyFixBtn" class="copy-btn" title="Copy to clipboard">
+                    <button id="copyFixBtn" class="copy-btn" title="${escapeHTML(t('copy'))}">
                         <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 4l1-1h5.414L14 6.586V14l-1 1H5l-1-1V4zm9 3l-3-3H5v10h8V7z"/><path d="M3 1L2 2v10h1V2h6.414l-1-1H3z"/></svg>
-                        Copy
+                        ${escapeHTML(t('copy'))}
                     </button>
                 </div>
             </div>
@@ -527,24 +833,37 @@ document.addEventListener('DOMContentLoaded', () => {
 
             <div id="diffPreviewArea" class="diff-preview-area hidden">
                 <div class="diff-preview-header">
-                    <span>Side-by-Side Preview</span>
+                    <span>${escapeHTML(t('sideBySide'))}</span>
                     <div class="diff-preview-actions">
-                        <button id="confirmPreviewFixBtn" class="diff-confirm-btn" title="Confirm and apply this fix">
-                            ✓ Confirm Fix
+                        <button id="visualPreviewBtn" class="copy-btn" title="${escapeHTML(t('viewFix'))}">
+                            ${escapeHTML(t('viewFix'))}
+                        </button>
+                        <button id="confirmPreviewFixBtn" class="diff-confirm-btn" title="${escapeHTML(t('confirmFix'))}">
+                            ${escapeHTML(t('confirmFix'))}
                         </button>
                         <button id="maximizePreviewBtn" class="chat-icon-btn" aria-label="Maximize preview" title="Maximize preview">
                             ⛶
                         </button>
                     </div>
                 </div>
-                <div class="diff-grid">
+                <div id="codeDiffGrid" class="diff-grid">
                     <div id="diffPaneLeft" class="diff-pane">
-                        <div class="diff-pane-title">Before</div>
+                        <div class="diff-pane-title">${escapeHTML(t('before'))}</div>
                         <div class="diff-code">${leftLines}</div>
                     </div>
                     <div id="diffPaneRight" class="diff-pane">
-                        <div class="diff-pane-title">After</div>
+                        <div class="diff-pane-title">${escapeHTML(t('after'))}</div>
                         <div class="diff-code">${rightLines}</div>
+                    </div>
+                </div>
+                <div id="visualPreviewGrid" class="diff-grid visual-preview-grid hidden">
+                    <div class="diff-pane">
+                        <div class="diff-pane-title">${escapeHTML(t('before'))}</div>
+                        <iframe id="visualFrameLeft" class="visual-preview-frame" sandbox="" title="${escapeHTML(t('before'))}"></iframe>
+                    </div>
+                    <div class="diff-pane">
+                        <div class="diff-pane-title">${escapeHTML(t('after'))}</div>
+                        <iframe id="visualFrameRight" class="visual-preview-frame" sandbox="" title="${escapeHTML(t('after'))}"></iframe>
                     </div>
                 </div>
             </div>
@@ -555,10 +874,18 @@ document.addEventListener('DOMContentLoaded', () => {
         const applyBtn = document.getElementById('applyFixBtn');
         const confirmBtn = document.getElementById('confirmPreviewFixBtn');
         const previewBtn = document.getElementById('previewFixBtn');
+        const visualPreviewBtn = document.getElementById('visualPreviewBtn');
         const previewArea = document.getElementById('diffPreviewArea');
+        const codeDiffGrid = document.getElementById('codeDiffGrid');
+        const visualPreviewGrid = document.getElementById('visualPreviewGrid');
+        const visualFrameLeft = document.getElementById('visualFrameLeft');
+        const visualFrameRight = document.getElementById('visualFrameRight');
         const maximizePreviewBtn = document.getElementById('maximizePreviewBtn');
         const leftPane = document.getElementById('diffPaneLeft');
         const rightPane = document.getElementById('diffPaneRight');
+
+        visualFrameLeft.srcdoc = buildVisualPreviewDoc(leftSource, startLine, endLine);
+        visualFrameRight.srcdoc = buildVisualPreviewDoc(rightSource, startLine, newEndLine);
 
         function scrollToChangedLine() {
             requestAnimationFrame(() => {
@@ -571,7 +898,6 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
-        // Sync vertical scroll between Before and After panes
         let syncingScroll = false;
         leftPane.addEventListener('scroll', () => {
             if (syncingScroll) return;
@@ -589,10 +915,10 @@ document.addEventListener('DOMContentLoaded', () => {
         function triggerApplyFix() {
             if (applyBtn.disabled || proposalId !== reviewedId) return;
             applyBtn.disabled = true;
-            applyBtn.textContent = 'Applying…';
+            applyBtn.textContent = t('applying');
             if (confirmBtn) {
                 confirmBtn.disabled = true;
-                confirmBtn.textContent = 'Applying…';
+                confirmBtn.textContent = t('applying');
             }
             vscode.postMessage({ command: 'applyFix', proposalId: reviewedId });
         }
@@ -602,8 +928,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
         previewBtn.addEventListener('click', () => {
             const isHidden = previewArea.classList.toggle('hidden');
-            previewBtn.textContent = isHidden ? 'Preview' : 'Hide Preview';
-            if (!isHidden) scrollToChangedLine();
+            previewBtn.textContent = isHidden ? t('preview') : t('hidePreview');
+            if (!isHidden && !codeDiffGrid.classList.contains('hidden')) {
+                scrollToChangedLine();
+            }
+        });
+
+        visualPreviewBtn.addEventListener('click', () => {
+            const showingVisual = visualPreviewGrid.classList.toggle('hidden') === false;
+            codeDiffGrid.classList.toggle('hidden', showingVisual);
+            visualPreviewBtn.textContent = showingVisual ? t('viewCode') : t('viewFix');
+            visualPreviewBtn.title = showingVisual ? t('viewCode') : t('viewFix');
+            if (!showingVisual) {
+                scrollToChangedLine();
+            }
         });
 
         maximizePreviewBtn.addEventListener('click', () => {
@@ -612,14 +950,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const label = isMax ? 'Minimize preview' : 'Maximize preview';
             maximizePreviewBtn.setAttribute('aria-label', label);
             maximizePreviewBtn.title = label;
-            scrollToChangedLine();
+            if (!codeDiffGrid.classList.contains('hidden')) {
+                scrollToChangedLine();
+            }
         });
 
         const copyBtn = document.getElementById('copyFixBtn');
         copyBtn.addEventListener('click', () => {
             navigator.clipboard.writeText(replacementText).then(() => {
                 const originalIcon = copyBtn.innerHTML;
-                copyBtn.innerHTML = '✓ Copied!';
+                copyBtn.innerHTML = t('copied');
                 copyBtn.style.color = 'var(--success-green)';
                 copyBtn.style.borderColor = 'var(--success-green)';
 
@@ -635,6 +975,8 @@ document.addEventListener('DOMContentLoaded', () => {
     backBtn.addEventListener('click', () => {
         requestId = undefined;
         proposalId = undefined;
+        currentActiveError = null;
+        pendingUndoReload = false;
         vscode.postMessage({ command: 'dismissFix' });
         detailChatView.classList.remove('active');
         errorListView.classList.add('active');
@@ -649,7 +991,7 @@ document.addEventListener('DOMContentLoaded', () => {
         maximizeChatBtn.title = label;
     });
 
-    // 5. INTERACTIVE CHATBOT LOGIC
+    // 4. INTERACTIVE CHATBOT LOGIC
     const chatInput = document.getElementById('chatInput');
     const sendMsgBtn = document.getElementById('sendMsgBtn');
     const chatHistory = document.querySelector('.chat-history');
@@ -683,7 +1025,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     function persistChatSessions() {
-        vscode.setState({ draft: chatInput.value, activeSessionId });
+        vscode.setState({ draft: chatInput.value, activeSessionId, lang: currentLang });
         vscode.postMessage({ command: 'saveChatHistory', payload: chatSessions });
     }
 
@@ -696,7 +1038,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const newSession = {
             id: 'chat-' + Date.now(),
             title: firstPromptText.length > 32 ? firstPromptText.slice(0, 32) + '...' : firstPromptText,
-            issueTitle: currentActiveError?.issue?.title || 'General AODA',
+            issueTitle: currentActiveError?.issue ? getIssueText(currentActiveError.issue).title : t('generalAoda'),
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             messages: []
         };
@@ -719,7 +1061,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!session) return;
 
         activeSessionId = session.id;
-        vscode.setState({ draft: chatInput.value, activeSessionId });
+        vscode.setState({ draft: chatInput.value, activeSessionId, lang: currentLang });
         chatHistory.innerHTML = '';
         session.messages.forEach(m => appendMessage(m.html, m.isUser));
         chatHistoryDrawer.classList.remove('open');
@@ -742,7 +1084,7 @@ document.addEventListener('DOMContentLoaded', () => {
         chatSessionList.innerHTML = '';
 
         if (chatSessions.length === 0) {
-            chatSessionList.innerHTML = '<div class="history-empty">No past chats yet.</div>';
+            chatSessionList.innerHTML = `<div class="history-empty">${escapeHTML(t('noPastChats'))}</div>`;
             return;
         }
 
@@ -779,19 +1121,20 @@ document.addEventListener('DOMContentLoaded', () => {
         appendMessage(safeUserHtml, true);
         saveMessageToActiveSession(safeUserHtml, true, text);
         chatInput.value = '';
-        vscode.setState({ draft: '', activeSessionId });
+        vscode.setState({ draft: '', activeSessionId, lang: currentLang });
         const typingId = "typing-" + Date.now();
         const typingDiv = document.createElement('div');
         typingDiv.id = typingId;
         typingDiv.className = 'chat-msg msg-bot';
-        typingDiv.innerHTML = '<em>Agent is typing...</em>';
+        typingDiv.innerHTML = `<em>${escapeHTML(t('agentTyping'))}</em>`;
         chatHistory.appendChild(typingDiv);
         chatHistory.scrollTop = chatHistory.scrollHeight;
         vscode.postMessage({
             command: 'askChatbot',
             text: text,
             context: currentActiveError,
-            typingId: typingId
+            typingId: typingId,
+            lang: currentLang
         });
     }
     sendMsgBtn.addEventListener('click', sendMessage);
@@ -810,15 +1153,65 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function escapeHTML(str) {
-        return str.replace(/[&<>'"]/g, 
+        return str.replace(/[&<>'"]/g,
             tag => ({
                 '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
             }[tag])
         );
     }
+
+    // 5. LANGUAGE TOGGLE
+    function applyLanguage(refreshActiveView = false) {
+        if (document.documentElement) {
+            document.documentElement.lang = currentLang;
+        }
+        if (langToggleBtn) {
+            langToggleBtn.textContent = currentLang === 'en' ? 'FR' : 'EN';
+            langToggleBtn.title = currentLang === 'en' ? 'Passer en français' : 'Switch to English';
+            langToggleBtn.setAttribute?.('aria-label', langToggleBtn.title);
+        }
+
+        const homeSpan = homeBtn?.querySelector?.('span');
+        if (homeSpan) homeSpan.textContent = t('home');
+        if (scanPageBtn) scanPageBtn.textContent = t('scanPage');
+        if (scanRepoBtn) scanRepoBtn.textContent = t('scanRepo');
+        if (backBtn) backBtn.textContent = t('back');
+        if (undoFixBtn) undoFixBtn.textContent = t('undo');
+        if (aodaSummaryCard) aodaSummaryCard.innerHTML = t('summaryHtml');
+        if (chatHeaderTitle) chatHeaderTitle.textContent = t('chatTitle');
+        if (chatHistoryTitle) chatHistoryTitle.textContent = t('chatHistory');
+        if (chatInput) chatInput.placeholder = t('chatPlaceholder');
+        if (sendMsgBtn) sendMsgBtn.textContent = t('send');
+        if (clearChatBtn) clearChatBtn.textContent = t('clear');
+        renderChatSessionList();
+
+        vscode.setState({ draft: chatInput?.value || '', activeSessionId, lang: currentLang });
+        if (refreshActiveView || currentLang !== 'en') {
+            vscode.postMessage({ command: 'setLanguage', lang: currentLang });
+        }
+
+        if (refreshActiveView) {
+            if (currentActiveError && detailChatView?.classList?.contains('active')) {
+                loadErrorDetails(currentActiveError);
+            } else if (activeTab === 'page') {
+                vscode.postMessage({ command: 'scanCurrentPage' });
+            } else if (activeTab === 'repo') {
+                vscode.postMessage({ command: 'scanRepository' });
+            }
+        }
+    }
+
+    if (langToggleBtn) {
+        langToggleBtn.addEventListener('click', () => {
+            currentLang = currentLang === 'en' ? 'fr' : 'en';
+            applyLanguage(true);
+        });
+    }
+
     chatInput.value = savedState.draft || '';
     activeSessionId = savedState.activeSessionId || null;
-    chatInput.addEventListener('input', () => vscode.setState({ draft: chatInput.value, activeSessionId }));
+    chatInput.addEventListener('input', () => vscode.setState({ draft: chatInput.value, activeSessionId, lang: currentLang }));
+    applyLanguage(false);
     vscode.postMessage({ command: 'ready' });
     vscode.postMessage({ command: 'getChatHistory' });
 });

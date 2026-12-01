@@ -50,8 +50,22 @@
         "command": "opsAoda.openAgentUI",
         "title": "Open Agent UI",
         "category": "OPS AODA"
+      },
+      {
+        "command": "opsAoda.toggleLanguage",
+        "title": "Switch Language (EN / FR)",
+        "category": "OPS AODA",
+        "icon": "$(globe)"
       }
-    ]
+    ], "menus": {
+      "view/title": [
+        {
+          "command": "opsAoda.toggleLanguage",
+          "when": "view == opsAoda.agentSidebar",
+          "group": "navigation"
+        }
+      ]
+    }
   },
   "scripts": {
     "build": "tsc",

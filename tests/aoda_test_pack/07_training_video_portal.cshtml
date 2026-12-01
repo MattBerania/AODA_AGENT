@@ -1,0 +1,43 @@
+@{
+    ViewData["Title"] = "Training Video Portal";
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Training Video Portal</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 740px; margin: 36px auto; padding: 0 20px; line-height: 1.5; }
+    .card { border: 1px solid #d0d8e2; border-radius: 8px; padding: 18px; margin: 16px 0; }
+    .toggle-box { display: inline-block; padding: 8px 14px; background: #eef3f8; border: 1px solid #b8c7d9; cursor: pointer; }
+    button { padding: 9px 16px; margin-top: 12px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Staff Accessibility Training</h1>
+    <p>Complete the annual orientation module and review the course resources.</p>
+    <button type="button" aria-hidden="true">Dismiss announcement</button>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Orientation video</h2>
+      <video controls width="640">
+        <source src="/videos/aoda-orientation.mp4" type="video/mp4" />
+      </video>
+
+      <p id="module-status">Status: In progress</p>
+
+      <div class="toggle-box" onclick="toggleTranscript()">Show video transcript</div>
+    </section>
+
+    <section class="card">
+      <h2>Course resources</h2>
+      <p id="module-status">Completion certificate will be issued after review.</p>
+      <button type="button" tabindex="2">Download training slides</button>
+    </section>
+  </main>
+</body>
+</html>

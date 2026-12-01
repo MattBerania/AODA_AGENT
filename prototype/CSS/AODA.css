@@ -637,7 +637,7 @@ details.repo-folder-accordion > summary.repo-folder-summary {
     display: flex;
     flex-direction: column;
     flex: 1;
-    min-height: 260px;
+    min-height: 400px;
 }
 
 .chat-section {
@@ -654,7 +654,7 @@ details.repo-folder-accordion > summary.repo-folder-summary {
 .home-container .chat-section {
     flex: 1;
     height: auto;
-    min-height: 260px;
+    min-height: 400px;
 }
 
 .chat-header {
@@ -945,4 +945,43 @@ summary {
     .repo-file-list {
         margin-left: 6px;
     }
+}
+
+.lang-header-bar {
+    display: flex;
+    justify-content: flex-end;
+    padding: 4px 10px 0 10px;
+}
+
+.lang-toggle-btn {
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    border: 1px solid var(--vscode-widget-border, transparent);
+    border-radius: 3px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    line-height: 1.4;
+}
+
+.lang-toggle-btn:hover {
+    background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.visual-preview-grid.hidden,
+#codeDiffGrid.hidden {
+    display: none;
+}
+
+.visual-preview-frame {
+    width: 100%;
+    min-height: 180px;
+    border: none;
+    background: #ffffff;
+    display: block;
+}
+
+.diff-preview-area.maximized .visual-preview-frame {
+    height: calc(100vh - 140px);
 }

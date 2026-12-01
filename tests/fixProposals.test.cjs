@@ -385,7 +385,7 @@ test('webview reviews the current reply and sends only the reviewed ID on Apply'
   const newer = await host.send(outbound.pop());
   deliver(newer);
   deliver(older);
-  assert.match(element('.code-diff-viewer').innerHTML, /Apply fix/);
+  assert.match(element('.code-diff-viewer').innerHTML, /Fix/);
   assert.match(element('.code-diff-viewer').innerHTML, /&lt;img alt=&quot;Office&quot;&gt;/);
   assert.equal(host.edits.length, 0);
   element('#applyFixBtn').click();

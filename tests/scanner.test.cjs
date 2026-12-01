@@ -359,7 +359,7 @@ test('all three detectors share stable finding generation and source ordering', 
 
 test('explicit html without lang returns complete language metadata and opening-tag range', () => {
   const rule = getRule('document-language');
-  assert.deepEqual(scan('<html><body>Content</body></html>'), [{
+  assert.deepEqual(scan('<html><body><main>Content</main></body></html>'), [{
     id: JSON.stringify([uri, rule.id, 0, 6]), ruleId: rule.id, title: rule.title,
     message: 'Explicit HTML element has no non-empty lang declaration. ' + rule.remediation,
     fileUri: uri,
@@ -370,7 +370,7 @@ test('explicit html without lang returns complete language metadata and opening-
 
 for (const opening of ['<html>', '<html lang>', '<html lang="">', "<html lang='  '>", '<HTML LANG="">']) {
   test(`reports missing or blank HTML language: ${opening}`, () => {
-    assert.deepEqual(scan(`${opening}<body>Content</body></html>`).map((issue) => issue.ruleId),
+    assert.deepEqual(scan(`${opening}<body><main>Content</main></body></html>`).map((issue) => issue.ruleId),
       ['document-language']);
   });
 }
@@ -380,14 +380,14 @@ for (const opening of [
   "<html lang='fr-CA'>", '<html lang=" en ">', '<html lang="@Model.Language">',
 ]) {
   test(`recognizes declared or dynamic HTML language: ${opening}`, () => {
-    assert.deepEqual(scan(`${opening}<body>Content</body></html>`), []);
+    assert.deepEqual(scan(`${opening}<body><main>Content</main></body></html>`), []);
   });
 }
 
 test('fragments and implicit html elements never receive a document-language finding', () => {
   for (const source of [
     '', '<h1>Product details</h1>', '@model ProductViewModel\n<h1>Product details</h1>',
-    '<!doctype html><head><title>Example</title></head><body>Content</body>',
+    '<!doctype html><head><title>Example</title></head><body><main>Content</main></body>',
     '<!-- <html> --><p>Content</p>', '<script>const markup = "<html>";</script>',
     '<template><html></html></template>',
   ]) assert.deepEqual(scan(source), [], source);
@@ -395,7 +395,7 @@ test('fragments and implicit html elements never receive a document-language fin
 
 test('document-language ranges and IDs preserve original positions after directives and doctype', () => {
   for (const newline of ['\n', '\r\n', '\r']) {
-    const source = `@model Product${newline}<!doctype html>${newline}<html${newline} class="page">${newline}<body>Content</body></html>`;
+    const source = `@model Product${newline}<!doctype html>${newline}<html${newline} class="page">${newline}<body><main>Content</main></body></html>`;
     const [issue] = scan(source);
     assert.equal(scan(source).length, 1);
     assert.deepEqual(issue.range, { startLine: 2, startCharacter: 0, endLine: 3, endCharacter: 14 });
@@ -414,15 +414,15 @@ test('unsupported Razor and malformed language markup continue to skip safely', 
 });
 
 test('language checks do not claim to validate nonblank language tags', () => {
-  assert.deepEqual(scan('<html lang="not_a_valid_language_tag"><body>Content</body></html>'), []);
+  assert.deepEqual(scan('<html lang="not_a_valid_language_tag"><body><main>Content</main></body></html>'), []);
 });
 
 test('language and element findings combine in source order without duplicates', () => {
   const source = '<!doctype html><html><body><a href="#"></a><button></button><img></body></html>';
   const findings = scan(source);
   assert.deepEqual(findings.map((issue) => issue.ruleId),
-    ['document-language', 'link-name', 'button-name', 'image-text-alternative']);
-  assert.equal(new Set(findings.map((issue) => issue.id)).size, 4);
+    ['document-language', 'landmark-main','link-name', 'button-name', 'image-text-alternative']);
+  assert.equal(new Set(findings.map((issue) => issue.id)).size, findings.length);
   assert.deepEqual(scan(source), findings);
 });
 
@@ -476,7 +476,7 @@ test('hidden, server-generated and unsupported iframe cases are skipped safely',
     '<iframe aria-hidden="@Model.Hidden"></iframe>',
     '<iframe title="@GetTitle()"></iframe>', '<iframe src="@Url.Content("~/map")"></iframe>',
     '<iframe title="', '<iframe title="Map" title="Help"></iframe>', '<iframe>',
-  ]) assert.deepEqual(scan(source), [], source);
+  ]) assert.deepEqual(scan(source).filter((issue) => issue.ruleId === 'iframe-name'), [], source);
 });
 
 test('comments, scripts and templates do not generate iframe findings', () => {
@@ -501,7 +501,7 @@ test('iframe findings combine with other rules in deterministic source order', (
     '<a href="#"></a><img><iframe title="Map"></iframe><iframe></iframe></body></html>';
   const findings = scan(source);
   assert.deepEqual(findings.map((issue) => issue.ruleId), [
-    'document-language', 'iframe-name', 'button-name', 'link-name',
+    'document-language', 'landmark-main', 'iframe-name', 'button-name', 'link-name',
     'image-text-alternative', 'iframe-name',
   ]);
   assert.equal(new Set(findings.map((issue) => issue.id)).size, findings.length);
@@ -578,7 +578,7 @@ test('dynamic and ambiguous form associations are skipped conservatively', () =>
     '<input id="name"><input id="name">',
     '<label>Names<input><input></label>',
     '@Html.TextBoxFor(m => m.Name)', '<input aria-label="@GetName()">',
-  ]) assert.deepEqual(scan(source), [], source);
+  ]) assert.deepEqual(scan(source).filter((issue) => issue.ruleId === 'form-control-name'), [], source);
 });
 
 test('an embedded field can receive its own finding while button naming remains uncertain', () => {
@@ -600,7 +600,7 @@ test('all six detectors share stable IDs and source ordering', () => {
     '<img><iframe></iframe><select></select><textarea></textarea></body></html>';
   const findings = scan(source);
   assert.deepEqual(findings.map((issue) => issue.ruleId), [
-    'document-language', 'form-control-name', 'button-name', 'link-name',
+    'document-language', 'landmark-main','form-control-name', 'button-name', 'link-name',
     'image-text-alternative', 'iframe-name', 'form-control-name', 'form-control-name',
   ]);
   assert.equal(new Set(findings.map((issue) => issue.id)).size, findings.length);

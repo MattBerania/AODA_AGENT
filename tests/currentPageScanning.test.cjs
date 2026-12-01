@@ -705,8 +705,8 @@ test('Razor expressions retain diagnostic source and contexts across automatic r
 });
 
 for (const [name, status, count, reason] of [
-  ['missing-accessible-names.cshtml', 'analyzed', 6],
-  ['recognized-accessible-names.cshtml', 'analyzed', 0],
+  ['missing-accessible-names.cshtml', 'analyzed', 7],
+  ['recognized-accessible-names.cshtml', 'analyzed', 1],
   ['unsupported-conditional.cshtml', 'skipped', 0, /Unsupported Razor/],
   ['malformed-markup.cshtml', 'skipped', 0, /Malformed HTML/],
   ['literal-email.cshtml', 'analyzed', 1],
@@ -731,10 +731,10 @@ for (const [name, status, count, reason] of [
         assert.equal(document.getText(host.collection.entries.get(document.uri)[0].range),
           '<img src="/Content/Images/logo.png">');
       } else {
-        assert.deepEqual(new Set(findings.map(issue => issue.ruleId)), new Set([
-          'document-language', 'image-text-alternative', 'form-control-name',
-          'button-name', 'link-name', 'iframe-name',
-        ]));
+        const expectedRules = name === 'recognized-accessible-names.cshtml'
+        ? ['landmark-main']
+        : ['document-language', 'landmark-main', 'image-text-alternative', 'form-control-name', 'button-name', 'link-name', 'iframe-name'];
+        assert.deepStrictEqual(new Set(findings.map((issue) => issue.ruleId)), new Set(expectedRules));
       }
     } finally {
       for (const subscription of host.context.subscriptions) subscription.dispose();

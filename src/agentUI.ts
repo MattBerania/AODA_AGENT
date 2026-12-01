@@ -13,16 +13,22 @@ export const OPEN_AGENT_UI_COMMAND = "opsAoda.openAgentUI";
 async function handleChatPrompt(
     api: typeof VSCode,
     userText: string,
-    errorContext: any
+    errorContext: any,
+    lang: string = "en"
 ): Promise<string> {
     const ruleId = errorContext?.issue?.ruleId || "Unknown Rule";
     const ruleDescription = errorContext?.rule?.remediation || "No remediation guidelines provided.";
     const codeSnippet = errorContext?.originalText || "No specific code selected.";
+    const langInstruction = lang === "fr"
+        ? "\nRespond strictly in clear, professional Canadian French (français canadien)."
+        : "";
 
     try {
         const [model] = await api.lm.selectChatModels({ vendor: "copilot" });
         if (!model) {
-            return "GitHub Copilot is not available. Make sure you are signed into Copilot in VS Code.";
+            return lang === "fr"
+                ? "GitHub Copilot n'est pas disponible. Assurez-vous d'être connecté à Copilot dans VS Code."
+                : "GitHub Copilot is not available. Make sure you are signed into Copilot in VS Code.";
         }
         const contextPrompt = errorContext?.issue
             ? `You are an expert AODA and WCAG 2.2 accessibility assistant.
@@ -33,9 +39,9 @@ async function handleChatPrompt(
             It violates rule: ${ruleId}
             Remediation guidance: ${ruleDescription}
 
-            Answer concisely. If they ask for a fix, provide the corrected HTML/Razor code.`
-                        : `You are an expert AODA (Accessibility for Ontarians with Disabilities Act) and WCAG 2.0/2.2 accessibility assistant.
-            Answer the user's accessibility questions concisely and provide clean HTML/Razor examples when helpful.`;
+            Answer concisely. If they ask for a fix, provide the corrected HTML/Razor code.${langInstruction}`
+            : `You are an expert AODA (Accessibility for Ontarians with Disabilities Act) and WCAG 2.0/2.2 accessibility assistant.
+            Answer the user's accessibility questions concisely and provide clean HTML/Razor examples when helpful.${langInstruction}`;
         const messages = [
             api.LanguageModelChatMessage.User(contextPrompt),
             api.LanguageModelChatMessage.User(userText),
@@ -52,16 +58,19 @@ async function handleChatPrompt(
     } catch (err) {
         if (err instanceof api.LanguageModelError) {
             console.error("Copilot LM Error:", err.message, err.code);
-            return `Copilot error: ${err.message}`;
+            return lang === "fr" ? `Erreur Copilot : ${err.message}` : `Copilot error: ${err.message}`;
         }
         console.error("Unexpected chatbot error:", err);
-        return "An error occurred while communicating with GitHub Copilot.";
+        return lang === "fr"
+            ? "Une erreur s'est produite lors de la communication avec GitHub Copilot."
+            : "An error occurred while communicating with GitHub Copilot.";
     }
 }
 
 async function generateAiFix(
     api: typeof VSCode,
-    errorContext: IssueContext
+    errorContext: IssueContext,
+    lang: string = "en"
 ): Promise<string | null> {
     const { issue, rule, originalText } = errorContext;
 
@@ -71,6 +80,9 @@ async function generateAiFix(
             return null;
         }
         const isContrast = issue.ruleId === INLINE_TEXT_CONTRAST_RULE_ID;
+        const langNote = lang === "fr"
+            ? " Write any user-facing text attributes (such as alt, aria-label, or title) in French."
+            : "";
         const prompt = isContrast
             ? `Fix the following AODA/WCAG inline text contrast violation.
 Rule: ${issue.ruleId} (${issue.message})
@@ -87,7 +99,7 @@ Guidance: ${rule.remediation}
 Original code:
 ${originalText}
 
-Return only the revised opening tag for the same element. Preserve unrelated attributes and Razor expressions. Do not include a closing tag, surrounding markup, explanations or code fences.`;
+Return only the revised opening tag for the same element. Preserve unrelated attributes and Razor expressions.${langNote} Do not include a closing tag, surrounding markup, explanations or code fences.`;
 
         const messages = [api.LanguageModelChatMessage.User(prompt)];
 
@@ -171,7 +183,9 @@ export function registerAgentUI(
 
     const command = api.commands.registerCommand(OPEN_AGENT_UI_COMMAND, () =>
         api.commands.executeCommand(`${AGENT_SIDEBAR_VIEW_ID}.focus`));
-
+    const toggleLangCommand = api.commands.registerCommand("opsAoda.toggleLanguage", () => {
+        send({ type: "TOGGLE_LANGUAGE" });
+    });
     const provider: VSCode.WebviewViewProvider = { resolveWebviewView(view) {
         cleanupView();
         panel = view;
@@ -187,9 +201,9 @@ export function registerAgentUI(
         const jsUri = panel.webview.asWebviewUri(api.Uri.file(join(context.extensionPath, 'prototype', 'JS', 'AODA_Agent.js')));
         html = html.replace('CSS/AODA.css', cssUri.toString());
         html = html.replace('JS/AODA_Agent.js', jsUri.toString());
-
         const owner = panel;
         let repositoryScanRunning = false;
+        let currentLang = 'en';
         const proposals = createFixProposals(api, scanner, details => generateAiFix(api, details));
         const queued: unknown[] = [];
         send = message => {
@@ -235,9 +249,10 @@ export function registerAgentUI(
 
                     break;
                 }
+
                 case 'askChatbot': {
-                    const { text, context: errorContext, typingId } = message;
-                    const botReply = await handleChatPrompt(api, text, errorContext);
+                    const { text, context: errorContext, typingId, lang } = message;
+                    const botReply = await handleChatPrompt(api, text, errorContext, lang || currentLang);
 
                     if (panel !== owner) break;
                     send({
@@ -401,7 +416,7 @@ export function registerAgentUI(
                         );
 
                         for (const details of contexts) {
-                            const aiFix = await generateAiFix(api, details);
+                            const aiFix = await generateAiFix(api, details, currentLang);
                             if (!aiFix) {
                                 failedCount++;
                                 continue;
@@ -480,6 +495,11 @@ export function registerAgentUI(
                             undoLabel: undoStack[undoStack.length - 1]?.label ?? '',
                         });
                     }
+                    break;
+                }
+
+                case 'setLanguage': {
+                    currentLang = message.lang === 'fr' ? 'fr' : 'en';
                     break;
                 }
 
@@ -590,6 +610,7 @@ export function registerAgentUI(
     let timeoutId: NodeJS.Timeout;
     context.subscriptions.push(
         command,
+        toggleLangCommand,
         { dispose() { clearTimeout(timeoutId); cleanupView(); pendingSelection = undefined; } },
         selectionListener,
         scanner.onDidChangeScan(() => {
