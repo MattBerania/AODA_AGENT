@@ -985,3 +985,20 @@ summary {
 .diff-preview-area.maximized .visual-preview-frame {
     height: calc(100vh - 140px);
 }
+
+.chat-system-notice {
+    text-align: center;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    padding: 8px 12px;
+    margin: 8px 0;
+    border-radius: 6px;
+    background: var(--vscode-editorWidget-background);
+}
+
+.chat-history-empty {
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    padding: 12px 8px;
+    text-align: center;
+}

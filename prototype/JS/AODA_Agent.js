@@ -71,7 +71,7 @@ document.addEventListener('DOMContentLoaded', () => {
             before: 'Before',
             after: 'After',
             line: (n) => `Line ${n}`,
-            chatTitle: 'AODA Assistant',
+            chatTitle: 'AODAgent',
             chatHistory: 'Chat History',
             chatPlaceholder: 'Ask about AODA, WCAG, or an issue...',
             send: 'Send',
@@ -136,7 +136,7 @@ document.addEventListener('DOMContentLoaded', () => {
             before: 'Avant',
             after: 'Après',
             line: (n) => `Ligne ${n}`,
-            chatTitle: 'Assistant AODA',
+            chatTitle: 'AODAgent',
             chatHistory: 'Historique',
             chatPlaceholder: 'Posez une question sur la AODA, les WCAG ou un problème...',
             send: 'Envoyer',
@@ -330,6 +330,7 @@ document.addEventListener('DOMContentLoaded', () => {
         errorListView.classList.remove('active');
         detailChatView.classList.remove('active');
         homeView.classList.add('active');
+        syncChatToCurrentError();
     }
 
     homeBtn.addEventListener('click', showHomeView);
@@ -369,7 +370,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         else if (message.type === 'CHAT_HISTORY_LOADED') {
             chatSessions = Array.isArray(message.payload) ? message.payload : [];
-            renderChatSessionList();
+            syncChatToCurrentError();
         }
         else if (message.type === 'CHAT_RESPONSE') {
             const typingIndicator = document.getElementById(message.typingId);
@@ -726,13 +727,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 3. NAVIGATION & DETAILS
     function loadErrorDetails(context) {
-        const isNewError = !currentActiveError || currentActiveError.issue.id !== context.issue.id;
         currentActiveError = context;
         requestId = crypto.randomUUID();
         proposalId = undefined;
-        if (isNewError) {
-            chatHistory.innerHTML = '';
-        }
+        syncChatToCurrentError();
 
         homeView.classList.remove('active');
         errorListView.classList.remove('active');
@@ -1007,13 +1005,19 @@ ${styleBlocks}
 
     newChatBtn.addEventListener('click', () => {
         activeSessionId = null;
-        chatHistory.innerHTML = '';
+        if (chatHistory) chatHistory.innerHTML = '';
         chatHistoryDrawer.classList.remove('open');
+        updateChatHeader(null);
         renderChatSessionList();
+        showChatNotice(
+            currentLang === 'fr'
+                ? 'Nouvelle discussion générée.'
+                : 'New chat has been generated.'
+        );
     });
 
     clearChatBtn.addEventListener('click', () => {
-        chatHistory.innerHTML = '';
+        if (chatHistory) chatHistory.innerHTML = '';
         if (activeSessionId) {
             const session = chatSessions.find(s => s.id === activeSessionId);
             if (session) {
@@ -1022,6 +1026,12 @@ ${styleBlocks}
                 renderChatSessionList();
             }
         }
+        updateChatHeader(null);
+        showChatNotice(
+            currentLang === 'fr'
+                ? 'La discussion a été effacée.'
+                : 'Chat has been cleared.'
+        );
     });
 
     function persistChatSessions() {
@@ -1037,6 +1047,7 @@ ${styleBlocks}
 
         const newSession = {
             id: 'chat-' + Date.now(),
+            issueId: getCurrentIssueKey(),
             title: firstPromptText.length > 32 ? firstPromptText.slice(0, 32) + '...' : firstPromptText,
             issueTitle: currentActiveError?.issue ? getIssueText(currentActiveError.issue).title : t('generalAoda'),
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -1050,8 +1061,9 @@ ${styleBlocks}
 
     function saveMessageToActiveSession(htmlContent, isUser, rawText = '') {
         const session = ensureActiveSession(rawText || 'Chat');
-        session.messages.push({ html: htmlContent, isUser });
+        session.messages.push({ html: htmlContent, isUser, text: isUser ? rawText : undefined });
         session.timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        updateChatHeader(session);
         persistChatSessions();
         renderChatSessionList();
     }
@@ -1062,9 +1074,10 @@ ${styleBlocks}
 
         activeSessionId = session.id;
         vscode.setState({ draft: chatInput.value, activeSessionId, lang: currentLang });
-        chatHistory.innerHTML = '';
+        if (chatHistory) chatHistory.innerHTML = '';
         session.messages.forEach(m => appendMessage(m.html, m.isUser));
         chatHistoryDrawer.classList.remove('open');
+        updateChatHeader(session);
         renderChatSessionList();
     }
 
@@ -1073,9 +1086,64 @@ ${styleBlocks}
         chatSessions = chatSessions.filter(s => s.id !== sessionId);
         if (activeSessionId === sessionId) {
             activeSessionId = null;
-            chatHistory.innerHTML = '';
+            if (chatHistory) chatHistory.innerHTML = '';
+            updateChatHeader(null);
         }
         persistChatSessions();
+        renderChatSessionList();
+    }
+
+    function getCurrentIssueKey() {
+        return currentActiveError?.issue?.id || 'general';
+    }
+
+    function getScopedSessions() {
+        const key = getCurrentIssueKey();
+        return chatSessions.filter((s) => (s.issueId || 'general') === key);
+    }
+
+    function updateChatHeader(session) {
+        if (!chatHeaderTitle) return;
+        const baseTitle = t('chatTitle');
+        const firstUserMsg = session?.messages?.find(m => m.isUser);
+        const rawText = (firstUserMsg?.text || (firstUserMsg ? session?.title : '') || '').trim();
+
+        if (!rawText) {
+            chatHeaderTitle.textContent = baseTitle;
+            return;
+        }
+
+        const words = rawText.split(/\s+/);
+        const preview = words.slice(0, 5).join(' ') + (words.length > 5 ? '...' : '');
+        chatHeaderTitle.textContent = `${baseTitle} - ${preview}`;
+    }
+
+    function showChatNotice(text) {
+        if (!chatHistory) return;
+        const existing = chatHistory.querySelector?.('.chat-system-notice');
+        if (existing) existing.remove();
+
+        const notice = document.createElement('div');
+        notice.className = 'chat-system-notice';
+        notice.setAttribute('role', 'status');
+        notice.textContent = text;
+        chatHistory.appendChild(notice);
+    }
+
+    function syncChatToCurrentError() {
+        const scoped = getScopedSessions();
+        if (chatHistory) chatHistory.innerHTML = '';
+
+        if (scoped.length > 0) {
+            const latest = scoped[0];
+            activeSessionId = latest.id;
+            latest.messages.forEach(m => appendMessage(m.html, m.isUser));
+            updateChatHeader(latest);
+        } else {
+            activeSessionId = null;
+            updateChatHeader(null);
+        }
+
         renderChatSessionList();
     }
 
@@ -1083,12 +1151,14 @@ ${styleBlocks}
         if (!chatSessionList) return;
         chatSessionList.innerHTML = '';
 
-        if (chatSessions.length === 0) {
+        const scopedSessions = getScopedSessions();
+
+        if (scopedSessions.length === 0) {
             chatSessionList.innerHTML = `<div class="history-empty">${escapeHTML(t('noPastChats'))}</div>`;
             return;
         }
 
-        chatSessions.forEach(session => {
+        scopedSessions.forEach(session => {
             const item = document.createElement('div');
             item.className = 'history-item' + (session.id === activeSessionId ? ' active' : '');
             item.innerHTML = `
@@ -1116,6 +1186,9 @@ ${styleBlocks}
     async function sendMessage() {
         const text = chatInput.value.trim();
         if (text === '') return;
+
+        const existingNotice = chatHistory.querySelector?.('.chat-system-notice');
+        if (existingNotice) existingNotice.remove();
 
         const safeUserHtml = escapeHTML(text);
         appendMessage(safeUserHtml, true);
@@ -1178,7 +1251,8 @@ ${styleBlocks}
         if (backBtn) backBtn.textContent = t('back');
         if (undoFixBtn) undoFixBtn.textContent = t('undo');
         if (aodaSummaryCard) aodaSummaryCard.innerHTML = t('summaryHtml');
-        if (chatHeaderTitle) chatHeaderTitle.textContent = t('chatTitle');
+        const currentSession = chatSessions.find((s) => s.id === activeSessionId);
+        updateChatHeader(currentSession || null);
         if (chatHistoryTitle) chatHistoryTitle.textContent = t('chatHistory');
         if (chatInput) chatInput.placeholder = t('chatPlaceholder');
         if (sendMsgBtn) sendMsgBtn.textContent = t('send');
