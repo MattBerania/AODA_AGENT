@@ -1002,3 +1002,15 @@ summary {
     padding: 12px 8px;
     text-align: center;
 }
+
+.clickable-code {
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.clickable-code:hover,
+.clickable-code:focus-visible {
+    border-color: var(--vscode-focusBorder);
+    background-color: var(--vscode-list-hoverBackground);
+    outline: none;
+}

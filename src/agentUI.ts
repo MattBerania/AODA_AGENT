@@ -503,6 +503,27 @@ export function registerAgentUI(
                     break;
                 }
 
+                case 'navigateToCode': {
+                    const { fileUri, range } = message;
+                    if (!fileUri || !range) break;
+                    try {
+                        const uri = api.Uri.parse(fileUri);
+                        const doc = await api.workspace.openTextDocument(uri);
+                        const editor = await api.window.showTextDocument(doc, {
+                            viewColumn: api.ViewColumn.One,
+                            preserveFocus: false
+                        });
+                        const start = new api.Position(range.startLine, range.startCharacter);
+                        const end = new api.Position(range.endLine, range.endCharacter);
+                        const targetRange = new api.Range(start, end);
+                        editor.selection = new api.Selection(start, end);
+                        editor.revealRange(targetRange, api.TextEditorRevealType.InCenter);
+                    } catch (err) {
+                        console.error('Navigate to code error:', err);
+                    }
+                    break;
+                }
+
                 case 'setLanguage': {
                     currentLang = message.lang === 'fr' ? 'fr' : 'en';
                     break;

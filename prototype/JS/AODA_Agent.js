@@ -755,8 +755,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 <strong>${escapeHTML(t('originalCode'))}</strong>
             </div>
             <p>${escapeHTML(context.issue.fileUri)} · ${escapeHTML(t('line', context.issue.range.startLine + 1))}</p>
-            <div class="code-block original-code">${escapeHTML(context.originalText)}</div>
+            <div class="code-block original-code clickable-code" role="button" tabindex="0" title="${escapeHTML(currentLang === 'fr' ? 'Cliquer pour ouvrir dans l’éditeur' : 'Click to jump to line in editor')}">${escapeHTML(context.originalText)}</div>
         `;
+        const originalCodeBlock = errorDesc.querySelector('.original-code');
+        const jumpToCode = () => {
+            vscode.postMessage({
+                command: 'navigateToCode',
+                fileUri: context.issue.fileUri,
+                range: context.issue.range
+            });
+        };
+        originalCodeBlock?.addEventListener('click', jumpToCode);
+        originalCodeBlock?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                jumpToCode();
+            }
+        });
 
         const codeDiff = document.querySelector('.code-diff-viewer');
         codeDiff.innerHTML = `<em>${escapeHTML(t('generatingFix'))}</em>`;
