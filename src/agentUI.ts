@@ -80,6 +80,10 @@ async function generateAiFix(
             return null;
         }
         const isContrast = issue.ruleId === INLINE_TEXT_CONTRAST_RULE_ID;
+        const isFormControlName = issue.ruleId === "form-control-name";
+        const structuralGuidance = isFormControlName
+            ? 'Add a descriptive aria-label to the existing opening tag, or fill in its aria-label if blank. Use the control\'s purpose to choose the label. Do not add a separate <label> or wrap the control.'
+            : rule.remediation;
         const langNote = lang === "fr"
             ? " Write any user-facing text attributes (such as alt, aria-label, or title) in French."
             : "";
@@ -93,8 +97,8 @@ ${originalText}
 
 Return only a single replacement 6-digit hex colour code (for example, #595959) that achieves at least a 4.5:1 WCAG AA contrast ratio against the background colour described above. Do not include quotes, semicolons, CSS properties, explanations, or code fences.`
             : `Fix the following AODA/WCAG accessibility violation.
-Rule: ${issue.ruleId} (${issue.message})
-Guidance: ${rule.remediation}
+Rule: ${issue.ruleId} (${isFormControlName ? rule.title : issue.message})
+Guidance: ${structuralGuidance}
 
 Original code:
 ${originalText}
@@ -177,6 +181,7 @@ export function registerAgentUI(
             type: "SCAN_RESULTS",
             payload,
             status: snapshot.status,
+            notices: snapshot.status === "partial" ? snapshot.notices : [],
             reason: snapshot.status === "analyzed" ? undefined : snapshot.reason
         });
     }

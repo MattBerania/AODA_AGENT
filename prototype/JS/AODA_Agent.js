@@ -362,7 +362,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (activeTab !== 'page') return;
             populateSidebar(message.payload);
-            if (message.status && message.status !== 'analyzed') {
+            if (message.status === 'partial') {
+                const notice = document.createElement('p');
+                notice.setAttribute('role', 'status');
+                notice.textContent = 'Partial scan. ' + (message.reason || 'Coverage is incomplete.');
+                sidebarContent.prepend(notice);
+            } else if (message.status && message.status !== 'analyzed') {
                 sidebarContent.textContent = message.status === 'pending'
                     ? t('waitingScan')
                     : 'Scan ' + message.status + '. ' + (message.reason || '');

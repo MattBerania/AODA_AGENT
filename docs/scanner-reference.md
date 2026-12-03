@@ -110,3 +110,26 @@ button. Add `Send` before the closing `</button>` tag and pause. Expect three
 findings and the old issue details to clear. Undo the edit to restore all four.
 The legacy fixture notes list further smoke checks and expected skip outcomes.
 [Legacy Razor fixtures](../tests/fixtures/legacy/README.md)
+
+
+## Competition demo support
+
+Leading `@page`, literal `Layout = null` setup, a title containing
+`@ViewData["Title"]`, escaped `@@` in style blocks, and a standalone
+`@Html.AntiForgeryToken()` call are recognized. The helper's generated output
+is uninspected and produces a located coverage notice. General C# blocks,
+branches, loops and other helpers retain explicit skip outcomes.
+
+HTML files treat at signs literally. Recoverable missing whitespace between
+attributes produces a partial outcome and excludes the affected opening tag.
+Other parse errors retain the conservative skip behavior. Partial results carry
+findings and immutable located coverage notices through current-page and
+repository scans. Fix application on a partial result reports applied and
+requires rendered verification. It does not claim complete verification.
+
+The unchanged original `tests/fixtures/demo-index.cshtml` is the demo regression
+fixture. Its chat input produces a form-control-name finding on line 370.
+Add an explicit label and repeat the scan, then save and refresh the running
+OPS application. Rehearse the field's accessible name, typing and keyboard
+behavior with the installed Windows OPS tools. The actual Windows rehearsal
+requires that environment.

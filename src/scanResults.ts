@@ -41,6 +41,8 @@ export function createScanResults(api: typeof VSCode) {
       if (disposed) throw new Error("Scan results have been disposed.");
       const snapshot = Object.freeze({
         ...outcome,
+        ...(outcome.status === "partial" ? { notices: Object.freeze(outcome.notices.map(notice =>
+          Object.freeze({ ...notice, range: Object.freeze({ ...notice.range }) }))) } : {}),
         fileUri: document.uri.toString(),
         documentVersion: document.version,
         issues: Object.freeze(issues.map((issue) => Object.freeze({

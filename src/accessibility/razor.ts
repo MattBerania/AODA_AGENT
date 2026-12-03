@@ -1,7 +1,7 @@
 // Deliberately accepts only simple or dotted ASCII names, not arbitrary C# types.
 const qualifiedName = "[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*";
 const headerDirective = new RegExp(
-  `^[ \\t\\uFEFF]*@(?:(?:model|inherits|namespace)[ \\t]+${qualifiedName}|using[ \\t]+${qualifiedName};?)[ \\t]*$`,
+  `^[ \\t\\uFEFF]*@(?:page|(?:model|inherits|namespace)[ \\t]+${qualifiedName}|using[ \\t]+${qualifiedName};?)[ \\t]*$`,
 );
 
 // A deliberately closed grammar for non-rendering ViewData setup, not C# blocks
@@ -9,7 +9,7 @@ const headerDirective = new RegExp(
 // Verbatim, interpolated and raw strings, comments and other statements stay unsupported.
 const setupString = String.raw`"(?:[^"\\\r\n]|\\(?:['"\\0abfnrtv]|u[0-9A-Fa-f]{4}))*"`;
 const setupBlock = new RegExp(
-  String.raw`^[ \t\uFEFF]*@\{\s*(?:ViewData\s*\[\s*${setupString}\s*\]\s*=\s*${setupString}\s*;\s*)+\}[ \t]*(?=\r|\n|$)`,
+  String.raw`^[ \t\uFEFF]*@\{\s*(?:ViewData\s*\[\s*${setupString}\s*\]\s*=\s*${setupString}\s*;\s*|Layout\s*=\s*null\s*;\s*)+\}[ \t]*(?=\r|\n|$)`,
 );
 
 /**
@@ -53,4 +53,21 @@ export function maskRazorDirectives(source: string): string {
     offset += line!.length + newline!.length;
   }
   return parts.join("") + source.slice(offset);
+}
+
+/** Supported demo expressions keep their original width and line endings. */
+export function prepareRazor(source: string): { source: string; dynamicOutput: boolean } {
+  let result = maskRazorDirectives(source);
+  let dynamicOutput = false;
+  // Mask only in HTML text, never inside a quoted attribute or script/style block.
+  result = result.replace(/(<title\b[^>]*>)@ViewData\["Title"\](<\/title>)/gi,
+    (_, open: string, close: string) => open + "x".repeat('@ViewData["Title"]'.length) + close);
+  result = result.replace(/^[ \t]*@Html\.AntiForgeryToken\(\);?[ \t]*(?=\r|\n|$)/gm, match => {
+    dynamicOutput = true;
+    return match.replace(/[^\r\n]/g, " ");
+  });
+  // Escaped at signs in CSS have no bearing on structural HTML checks.
+  result = result.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,
+    block => block.replace(/@@/g, "  "));
+  return { source: result, dynamicOutput };
 }

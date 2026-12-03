@@ -157,7 +157,7 @@ test('unsupported or ambiguous headers remain unmasked and cause safe skips', ()
     '@using static MyApp.Helpers', '@model List<Product>', '@inherits Base<Product>',
     '@model', '@model Product extra', '@Model Product',
     '@model Product <img>', '@model Product // comment',
-    '@addTagHelper *, MyApp', '@inject Service Service', '@page',
+    '@addTagHelper *, MyApp', '@inject Service Service',
   ]) {
     const source = `${header}\n<img>`;
     assert.equal(maskRazorDirectives(source), source, header);
@@ -182,7 +182,7 @@ test('masking stops after markup or unsupported Razor begins', () => {
 
 test('header masking applies only to Razor file URIs', () => {
   const source = '@model Product\n<img>';
-  assert.deepEqual(scanAccessibility(source, 'file:///demo/page.html'), []);
+  assert.equal(scanAccessibility(source, 'file:///demo/page.html').length, 1);
   assert.equal(scanAccessibility(source, 'file:///demo/PAGE.CSHTML?version=1').length, 1);
 });
 
@@ -745,7 +745,8 @@ for (const content of [
 
 test('HTML emails are supported without enabling Razor text expressions in HTML files', () => {
   const result = scanAccessibilityOutcome('<button>@Model.Name</button><img>', 'file:///demo/page.html');
-  assert.equal(result.status, 'skipped');
+  assert.equal(result.status, 'analyzed');
+  assert.deepEqual(result.issues.map(issue => issue.ruleId), ['image-text-alternative']);
 });
 
 test('dynamic label text does not name an unrelated control', () => {
@@ -827,7 +828,7 @@ test('exact Service Request setup preserves all six findings and original UTF-16
       assert.deepEqual(JSON.parse(issue.id), [uri, expected[index], start, end]);
     });
     assert.deepEqual(scanAccessibility(source, uri), result.issues);
-    assert.equal(scanAccessibilityOutcome(source, 'file:///demo/view.html').status, 'skipped');
+    assert.equal(scanAccessibilityOutcome(source, 'file:///demo/view.html').status, 'analyzed');
   }
 });
 
@@ -881,4 +882,37 @@ test('unsupported setup and blocks inside markup remain conservative whole-file 
   for (const suffix of ['\n@if (true) { <img> }', '\n<img', '\n<button>@GetName()</button>']) {
     assert.equal(scanAccessibilityOutcome(serviceRequestSetup + suffix, uri).status, 'skipped');
   }
+});
+
+
+test('original OPS demo page retains the input finding and located coverage notices', () => {
+  const source = readFileSync(join(__dirname, 'fixtures/demo-index.cshtml'), 'utf8');
+  const result = scanAccessibilityOutcome(source, uri);
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.issues.map(issue => issue.ruleId), ['form-control-name']);
+  assert.equal(result.issues[0].range.startLine, 369);
+  assert.equal(result.notices.length, 2);
+  const fixed = source.replace('id="userInput"', 'id="userInput" aria-label="Ask eAgency AI"');
+  const after = scanAccessibilityOutcome(fixed, uri);
+  assert.equal(after.status, 'partial');
+  assert.equal(after.issues.length, 0);
+});
+
+test('recoverable attribute errors retain unrelated findings and original ranges', () => {
+  const result = scanAccessibilityOutcome('<meta charset="utf-8"; />\n<button></button>', uri);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.issues[0].ruleId, 'button-name');
+  assert.equal(result.issues[0].range.startLine, 1);
+});
+
+test('HTML scripts, comments and styles containing at signs allow structural checks', () => {
+  const result = scanAccessibilityOutcome('<script>const email="a@b.ca";</script><!-- @x --><style>@media print {}</style><img>', 'file:///demo.html');
+  assert.equal(result.status, 'analyzed');
+  assert.equal(result.issues[0].ruleId, 'image-text-alternative');
+});
+
+test('supported demo expressions preserve offsets and dynamic names', () => {
+  const result = scanAccessibilityOutcome('@page\n@{ Layout = null; }\n<title>@ViewData["Title"]</title><button>@Model.Name</button><img>', uri);
+  assert.equal(result.status, 'analyzed');
+  assert.deepEqual(result.issues.map(issue => issue.ruleId), ['image-text-alternative']);
 });

@@ -1,8 +1,8 @@
 import { parse, type DefaultTreeAdapterMap } from "parse5";
-import type { AccessibilityIssue, ScanOutcome } from "../types/accessibility";
+import type { AccessibilityIssue, ScanOutcome, CoverageNotice } from "../types/accessibility";
 import { readInlineContrast } from "./inlineContrast";
 import { getRule, INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
-import { hasUnsupportedRazorText, maskRazorDirectives } from "./razor";
+import { hasUnsupportedRazorText, prepareRazor } from "./razor";
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
@@ -28,7 +28,7 @@ function elements(root: Node): Element[] {
  * Other @ occurrences still skip the file. Accepted spans never change parsing.
  */
 function hasUnsupportedRazor(source: string, nodes: Element[], isRazor: boolean, isHtml: boolean): boolean {
-  if (!source.includes("@")) return false;
+  if (!isRazor || !source.includes("@")) return false;
   const spans: { start: number; end: number }[] = [];
   for (const node of nodes) {
     for (const location of Object.values(node.sourceCodeLocation?.attrs ?? {})) {
@@ -205,7 +205,7 @@ function formControlMayHaveName(control: Element, nodes: Element[], labels: Elem
   let current: Node | null = control;
   while (current && "tagName" in current) {
     if (current.tagName.includes("-") || current.attrs.some(({ name, value }) =>
-      name === "role" || value.includes("@"),
+      (current === control && name === "role") || value.includes("@"),
     )) return true;
     current = current.parentNode;
   }
@@ -291,14 +291,28 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
   const path = fileUri.split(/[?#]/, 1)[0]!;
   const isRazor = /\.cshtml$/i.test(path);
   const isHtml = /\.html$/i.test(path);
-  const analysisSource = isRazor
-    ? maskRazorDirectives(source)
-    : source;
+  const prepared = isRazor ? prepareRazor(source) : { source, dynamicOutput: false };
+  const analysisSource = prepared.source;
+  const notices: CoverageNotice[] = [];
+  const unreliableTags: number[] = [];
+  const sourceRange = (offset: number) => {
+    const lines = source.slice(0, offset).split(/\r\n|\r|\n/);
+    return { startLine: lines.length - 1, endLine: lines.length - 1,
+      startCharacter: lines.at(-1)!.length, endCharacter: lines.at(-1)!.length };
+  };
+  if (prepared.dynamicOutput) notices.push({
+    message: "Anti-forgery helper output is not inspected. Checks requiring complete generated content are deferred.",
+    range: sourceRange(source.indexOf("@Html.AntiForgeryToken")),
+  });
   let malformed = false;
   const document = parse(analysisSource, {
     sourceCodeLocationInfo: true,
-    onParseError: ({ code }) => {
-      if (code !== "missing-doctype") malformed = true;
+    onParseError: ({ code, startOffset }) => {
+      if (code === "missing-doctype") return;
+      if (code === "missing-whitespace-between-attributes" && startOffset !== undefined) {
+        unreliableTags.push(startOffset);
+        notices.push({ message: "Malformed attribute spacing. This opening tag is excluded from checks.", range: sourceRange(startOffset) });
+      } else malformed = true;
     },
   });
   const nodes = elements(document);
@@ -342,7 +356,7 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
   for (const node of nodes) {
     if (node.namespaceURI !== htmlNamespace) continue;
     const startTag = node.sourceCodeLocation?.startTag;
-    if (!startTag) continue;
+    if (!startTag || unreliableTags.some(offset => offset >= startTag.startOffset && offset <= startTag.endOffset)) continue;
 
     // Rule: aria-hidden-focusable (must run before isExcluded, which skips aria-hidden="true")
     const isAriaHidden = node.attrs.some(({ name, value }) =>
@@ -481,7 +495,7 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
   const explicitBody = nodes.find(
     (node) => node.namespaceURI === htmlNamespace && node.tagName === "body" && node.sourceCodeLocation?.startTag,
   );
-  if (explicitBody && !isExcluded(explicitBody)) {
+  if (explicitBody && !isExcluded(explicitBody) && !prepared.dynamicOutput) {
     const hasMain = nodes.some((node) =>
       node.namespaceURI === htmlNamespace &&
       !isExcluded(node) &&
@@ -534,10 +548,10 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     }
   }
 
-  return {
-    status: "analyzed",
-    issues: issues.sort((a, b) => a.range.startLine - b.range.startLine || a.range.startCharacter - b.range.startCharacter),
-  };
+  const findings = issues.sort((a, b) => a.range.startLine - b.range.startLine || a.range.startCharacter - b.range.startCharacter);
+  return notices.length
+    ? { status: "partial", issues: findings, notices, reason: notices.map(notice => notice.message).join(" ") }
+    : { status: "analyzed", issues: findings };
 }
 
 export function scanAccessibilityOutcome(source: string, fileUri: string): ScanOutcome {

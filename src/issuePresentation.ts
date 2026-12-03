@@ -58,12 +58,12 @@ export function registerIssuePresentation(
       void api.window.showInformationMessage("Run OPS AODA: Scan Current Page to populate the issue list.");
       return;
     }
-    if (snapshot.status !== "analyzed") {
+    if (snapshot.status === "skipped" || snapshot.status === "failed") {
       void api.window.showWarningMessage(`The latest scan ${snapshot.status}. ${snapshot.reason}`);
       return;
     }
     if (snapshot.issues.length === 0) {
-      void api.window.showInformationMessage("The page was analyzed with no confirmed findings from the implemented checks.");
+      void api.window.showInformationMessage(snapshot.status === "partial" ? `No confirmed findings. Coverage is incomplete. ${snapshot.reason}` : "The page was analyzed with no confirmed findings from the implemented checks.");
       return;
     }
     try {

@@ -97,6 +97,28 @@ test('review and apply exactly the host proposal, including CRLF and UTF-16 offs
   assert.equal(host.integration.getLatestScan().documentVersion, 2);
 });
 
+test('form control suggestions request an aria-label on the existing tag and clear the finding after approval', async t => {
+  const original = '<input id="userInput" placeholder="Ask the assistant" required />';
+  const replacement = original.replace(' required', ' aria-label="Ask the assistant" required');
+  const host = await setup(t, '@page\n' + original, replacement, 'file:///demo/form.cshtml');
+  assert.equal(host.issue.ruleId, 'form-control-name');
+
+  const review = await host.generate('form-control-review');
+  const [prompt] = host.requests[0];
+  assert.match(prompt, /Add a descriptive aria-label to the existing opening tag/);
+  assert.match(prompt, /Return only the revised opening tag for the same element/);
+  assert.doesNotMatch(prompt, /Associate form inputs with descriptive <label>/);
+  assert.ok(prompt.includes(original));
+  assert.equal(review.type, 'FIX_RESPONSE');
+  assert.equal(review.status, 'ready');
+  assert.equal(review.replacementText, replacement);
+  assert.equal(host.edits.length, 0);
+
+  assert.equal((await host.approve(review.proposalId)).status, 'verified');
+  assert.equal(host.document.getText(), '@page\n' + replacement);
+  assert.equal(host.integration.getLatestScan().issues.length, 0);
+});
+
 for (const [caseName, change] of [
   ['document version changed outside the selected range', h => h.edit('<img> extra')],
   ['new document version before scan invalidation', h => { h.document.version++; }],
@@ -474,4 +496,20 @@ test('resolved sidebar loads existing assets and waits for browser readiness', a
   await host.receive({ command: 'ready' });
   assert.equal(host.messages.at(-1).type, 'SCAN_RESULTS');
   assert.equal(host.visibility.listeners.size, 1);
+});
+
+
+test('partial scan findings survive UI transport and approved edits stay conservatively applied', async t => {
+  const host = await setup(t, '@page\n<img>\n@Html.AntiForgeryToken()', '<img alt="Office">', 'file:///demo/Index.cshtml');
+  await host.send({ command: 'ready' });
+  const scanMessage = host.messages.filter(message => message.type === 'SCAN_RESULTS').at(-1);
+  assert.equal(scanMessage.status, 'partial');
+  assert.equal(scanMessage.payload.length, 1);
+  assert.equal(scanMessage.notices.length, 1);
+  const review = await host.generate();
+  assert.equal(review.status, 'ready');
+  const result = await host.approve(review.proposalId);
+  assert.equal(result.status, 'applied');
+  assert.match(result.message, /requires complete analysis/);
+  assert.equal(host.integration.getLatestScan().issues.length, 0);
 });

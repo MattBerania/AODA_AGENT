@@ -66,7 +66,7 @@ for buttons, links, iframes and form controls, and a missing page language
 declaration. A separate HTML check flags some low-contrast inline colour pairs
 for review.
 
-Unsupported Razor or malformed markup can cause an explicit file skip. A scan
+Demo Razor constructs and recoverable attribute spacing errors now allow partial scans with findings and coverage notices. Other unsupported Razor or malformed markup can cause an explicit file skip. A scan
 with zero findings means the implemented checks found nothing in the analyzed
 source. AODA and WCAG compliance still require review of the rendered page.
 

@@ -101,13 +101,14 @@ export function registerRepositoryScanning(
         previousFiles = currentFiles;
         const result = await scanRepositoryFiles(api, files, results);
         const analyzed = result.outcomes.filter((entry) => entry.status === "analyzed").length;
+        const partial = result.outcomes.filter((entry) => entry.status === "partial").length;
         const skipped = result.outcomes.filter((entry) => entry.status === "skipped").length;
         const findings = result.snapshots.reduce((total, snapshot) => total + snapshot.issues.length, 0);
         void api.window.showInformationMessage(
           `OPS AODA: ${files.length} files discovered, ${result.snapshots.length} processed, ` +
           `${findings} confirmed findings, ${result.failures.length} failed. ` +
-          `Files attempted ${result.outcomes.length}, analyzed ${analyzed}, skipped ${skipped}. ` +
-          (skipped || result.failures.length ? "Coverage is incomplete. " : "") +
+          `Files attempted ${result.outcomes.length}, analyzed ${analyzed}, skipped ${skipped}, partial ${partial}. ` +
+          (partial || skipped || result.failures.length ? "Coverage is incomplete. " : "") +
           "Results cover the implemented static checks. See Problems for findings.",
         );
         if (result.outcomes.some((entry) => entry.status !== "analyzed")) {

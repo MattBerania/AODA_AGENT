@@ -59,7 +59,13 @@ export interface ProposedFix {
   readonly explanation: string;
 }
 
+export interface CoverageNotice {
+  readonly message: string;
+  readonly range: SourceRange;
+}
+
 /** Result of attempting the implemented static checks on one file. */
 export type ScanOutcome =
   | { readonly status: "analyzed"; readonly issues: readonly AccessibilityIssue[] }
+  | { readonly status: "partial"; readonly issues: readonly AccessibilityIssue[]; readonly reason: string; readonly notices: readonly CoverageNotice[] }
   | { readonly status: "skipped" | "failed"; readonly issues: readonly []; readonly reason: string };

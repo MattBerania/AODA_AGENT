@@ -741,3 +741,18 @@ for (const [name, status, count, reason] of [
     }
   });
 }
+
+
+test('partial demo scan publishes findings and immutable coverage in the current-page snapshot', () => {
+  const source = readFileSync(join(__dirname, 'fixtures/demo-index.cshtml'), 'utf8');
+  const document = makeDocument(source, 'file:///demo/Index.cshtml');
+  const host = makeHost(document, true);
+  assert.equal(host.run().length, 1);
+  const snapshot = host.integration.getLatestScan();
+  assert.equal(snapshot.status, 'partial');
+  assert.equal(snapshot.notices.length, 2);
+  assert.ok(Object.isFrozen(snapshot.notices));
+  assert.ok(Object.isFrozen(snapshot.notices[0].range));
+  assert.equal(host.collection.entries.get(document.uri)[0].code, 'form-control-name');
+  assert.match(host.messages.info[0], /partial scan/);
+});

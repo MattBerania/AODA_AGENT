@@ -150,7 +150,7 @@ export function createFixProposals(api: typeof VSCode, scanner: ScannerIntegrati
         return { status: "applied", message: "Edit applied. A current scan of the target is unavailable." };
       }
       if (scan.status !== "analyzed") {
-        return { status: "applied", message: `Edit applied. Target scan ${scan.status}. ${scan.reason}` };
+        return { status: "applied", message: `Edit applied. Target scan ${scan.status}. Fix verification requires complete analysis. ${scan.reason}` };
       }
       // The end of an opening tag (and hence the occurrence ID) can move.
       const remains = scan.issues.some(issue => issue.ruleId === ruleId &&

@@ -1,0 +1,596 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "eAgency AI Assistant";
+    Layout = null;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"; />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+    <title>@ViewData["Title"]</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+    <style>
+        body {
+            margin: 0;
+            font-family: "Open Sans", Arial, sans-serif;
+            background-color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+        /* Header */
+        .eAgency-header {
+            background-color: #000000;
+            color: #ffffff;
+            padding: 12px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .eAgency-header-left {
+            display: flex;
+            align-items: center;
+        }
+        .eAgency-header-left img {
+            height: 35px;
+            width: auto;
+        }
+        .eAgency-header-right {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .switch-account-btn {
+            background-color: #7C5E5A;
+            color: #ffffff;
+            border: 1px solid;
+            padding: 6px 12px;
+            border-radius: 4px;
+            font-size: 0.85rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .welcome-btn {
+                background-color: #eeeeee;
+                color: #008080;
+                border: 1px solid;
+                padding: 6px 12px;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+        }
+        .lang-toggle {
+            color: #ffffff;
+            font-size: 0.85rem;
+            font-weight: bold;
+            cursor: pointer;
+            padding-left: 4px;
+        }
+        /* Browser */
+        .eAgency-main {
+            flex: 1;
+            padding: 24px 28px;
+            display: flex;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        .dashboard-mock {
+            background: #e0e0e0;
+            padding: 32px 40px;
+            border-radius: 4px;
+            flex: 1;
+            box-sizing: border-box;
+        }
+        .welcome-content {
+            max-width: 980px;
+        }
+        /* Footer */
+        .eAgency-footer {
+            background-color: #ffffff;
+            border-top: 3px solid #cccccc;
+            padding: 20px 40px;
+            color: #005050;
+            font-size: 1.25rem;
+        }
+        /* Chatbot Widget + Launcher */
+        .chatbot-widget-container {
+            position: fixed;
+            bottom: 14px;
+            right: 30px;
+            z-index: 9999;
+            --ontario-teal: #008080;
+            --ontario-teal-hover: #006666;
+            --ontario-black: #000000;
+            --ontario-grey-bg: #f2f2f2;
+            --user-bubble: #e4f2f6;
+        }
+        .chatbot-launcher {
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background-color: var(--ontario-teal);
+            color: white;
+            border: 1px solid #004d40;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: absolute;
+            bottom: 0;
+            right: 0;
+            transition: transform 0.2s ease, background-color 0.2s ease;
+        }
+        .chatbot-launcher:hover {
+            transform: scale(1.05);
+            background-color: var(--ontario-teal-hover);
+        }
+        .chatbot-launcher svg {
+            width: 25px;
+            height: 25px;
+            fill: #ffffff;
+        }
+        /* Chat Window */
+        .chat-container {
+            position: absolute;
+            bottom: 62px;
+            right: 0;
+            width: 720px;
+            height: 480px;
+            max-height: 70vh;
+            background: #ffffff;
+            border: 1px solid #c6c6c6;
+            border-radius: 8px;
+            box-shadow: 0 5px 14px rgba(0, 0, 0, 0.18);
+            display: none;
+            flex-direction: column;
+            overflow: hidden;
+            transform-origin: bottom right;
+            animation: popIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+        .chat-container-is-open {
+            display: flex;
+        }
+        @@keyframes popIn {
+            0% { opacity: 0; transform: scale(0.5); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+        .chat-header {
+            background-color: var(--ontario-teal);
+            color: #ffffff;
+            padding: 1rem 1.25rem;
+            width: 100%;
+            min-height: 68px;
+            box-sizing: border-box;
+            flex: 0 0 auto;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .chat-table-wrapper {
+            max-width: 100%;
+            overflow-x: auto;
+            margin-top: 10px;
+            border-radius: 4px;
+            border: 1px solid #222222;
+            position: relative;
+        }
+        .chat-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+        }
+        .chat-table th, .chat-table td {
+            padding: 6px 10px;
+            border: 1px solid #dddddd;
+            text-align: left;
+            white-space: nowrap;
+        }
+        .chat-table th {
+            background-color: #f2f2f2;
+            font-weight: bold;
+        }
+        .copy-table-btn {
+            position: sticky;
+            top: 6px;
+            right: 6px;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            color: #707070;
+            padding: 6px;
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background-color 0.2s ease, color 0.2s ease;
+        }
+        .copy-table-brn:hover {
+            background-color: #ffffff;
+            color: #002545;
+        }
+        .chat-header h2 { font-size: 1.1rem; font-weight: 300; margin: 0; }
+        .chat-header p { font-size: 0.85rem; margin: 0; opacity: 0.9; }
+        .chat-action-buttons {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .chat-action-btn {
+            background: none;
+            border: none;
+            color: #ffffff;
+            font-size: 1.1rem;
+            cursor: pointer;
+            line-height: 1;
+            padding: 0;
+        }
+        .chat-close-btn {
+            font-size: 1.1rem;
+        }
+        .chat-container.is-maximized {
+            position: fixed;
+            top: 82px;
+            right: 30px;
+            bottom: 14px;
+            left: 28px;
+            width: auto;
+            height: auto;
+            max-height: none;
+            border-radius: 8px;
+            z-index: 100000;
+            transform: none;
+        }
+        .suggested-btn {
+            padding: 8px 14px;
+            cursor: pointer;
+            background-color: #ffffff;
+            border: 1px solid #d9d9d9;
+            border-radius: 16px;
+            text-align: left;
+            width: fit-content;
+            max-width: 100%;
+            box-sizing: border-box;
+            overflow-wrap: break-word;
+            display: block;
+            font-size: 12px;
+            color: #002545;
+        }
+        .suggested-btn:hover {
+            background-color: #e8e8e8;
+        }
+        .chat-history {
+            flex: 1;
+            padding: 1rem;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .msg { max-width: 85%; padding: 0.75rem 1rem; border-radius: 6px; font-size: 0.95rem }
+        .msg ul { margin-left: 1.5rem; margin-top: 0.5rem; }
+        .msg li { margin-bottom: 0.25rem; }
+        .msg-user { align-self: flex-end; background-color: var(--user-bubble); border: 1px solid #c0e0f0; }
+        .msg-ai { align-self: flex-start; background-color: var(--ontario-grey-bg); border: 1px solid #e0e0e0; }
+        .msg .sender { font-size: 0.75rem; font-weight: 700; margin-bottom: 0.25rem; color: #4d4d4d; }
+
+        .input-form {
+            display: flex;
+            padding: 1rem;
+            gap: 0.5rem;
+            border-top: 1px solid #e5e5e5;
+            background-color: #ffffff;
+        }
+        .input-field {
+            flex: 1;
+            padding: 0.6rem;
+            border: 1px solid #808080;
+            border-radius: 4px;
+            font-size: 0.95rem;
+        }
+        .btn-enter {
+            padding: 0.6rem 1rem;
+            background-color: var(--ontario-teal);
+            color: #ffffff;
+            border: none;
+            border-radius: 4px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-enter:disabled { background-color: #909090; cursor: not-allowed; }
+        .status-area { font-size: 0.85rem; color: #505050; font-style: italic; padding: 0 1rem 0.5rem; }
+    </style>
+</head>
+
+<body>
+    <header class="eAgency-header">
+        <div class="eAgency-header-left">
+                <img src="https://stage.eagency.tbs.gov.on.ca/images/logo-ontario@2x.png" alt="Government of Ontario" />
+        </div>
+        <div class="eAgency-header-right">
+            <button class="switch-account-btn">&#127970; Switch Account</button>
+            <button class="welcome-btn">&#128100; Welcome, User</button>
+            <span class="lang-toggle">FR</span>
+        </div>
+    </header>
+
+    <main class="eAgency-main">
+        <div class="dashboard-mock">
+            <div class="welcome-content">
+                <h1 style="margin-top:0;">Welcome</h1>
+                <p>This Proof of Concept initiative evaluates and prototypes AI-driven solutions for eAgency business processes.</p>
+                <p>The goal is to identify and validate high-value use cases that reduce manual effort, improve operational efficiency, and support better decision-making for AGB Policy Analysts.</p>
+                <p>Use the eAgency AI Assistant in the bottom-right corner to explore policy and processing questions.</p>
+            </div>
+        </div>
+    </main>
+
+    <footer class="eAgency-footer">
+        eAgency
+    </footer>
+
+    <div class="chatbot-widget-container">
+        <button class="chatbot-launcher" id="chatbotLauncher" aria-label="AI Assistant">
+                <svg viewBox="0 0 24 24">
+                    <path d="M20 2H4C2.9 2 2 2.9 2 4V22L6 18H20C21.1 18 22 17.1 22 16V4C22 2.9 21.1 2 20 2ZM20 16H5.17L4 17.17V4H20V16Z M7 7H17V9H7Z M7 11H17V13H7Z" />
+                </svg>
+        </button>
+
+        <div class="chat-container" id="chatContainer" role="region" aria-label="eAgency AI POC Chatbot">
+            <header class="chat-header">
+                <div>
+                    <h2>eAgency AI Assistant</h2>
+                    <p>Ask policy and processing questions</p>
+                </div>
+                <div class="chat-action-buttons">
+                    <button class="chat-action-btn" id="chatMaximizeBtn" aria-label="Maximize chat" title="Maximize chat">
+                        <i id="chatMaximizeIcon" class="fa-solid fa-expand" aria-hidden="true"></i>
+                    </button>
+                    <button class="chat-action-btn chat-close-btn" id="chatCloseBtn" aria-label="Close chat" title="Close chat">
+                        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </header>
+
+            <div class="chat-history" id="chatHistory" aria-live="polite">
+                <div class="msg msg-ai">
+                    <div class="sender">Assistant</div>
+                    <div>Welcome to the eAgency AI Assistant. How can I assist you with your queries today?</div>
+                </div>
+            </div>
+
+            <div class="status-area" id="statusArea" aria-live="assertive"></div>
+            <form class="input-form" id="chatForm">
+                <input type="text" id="userInput" class="input-field" placeholder="Ask eAgency AI" required autocorrect="off" />
+                <button type="submit" id="sendBtn" class="btn-enter">Send</button>
+                <button type="button" id="clearBtn" class="btn-enter" style="background-color: #777; margin-left: 1px;">Clear</button>
+            </form>
+        </div>
+    </div>
+
+    @Html.AntiForgeryToken();
+
+    <script>
+        let currentChatId = "";
+        let pendingSql = "";
+
+        const launcherBtn = document.getElementById('chatbotLauncher');
+        const closeBtn = document.getElementById('chatCloseBtn');
+        const chatContainer = document.getElementById('chatContainer');
+        const userInput = document.getElementById('userInput');
+        const maximizeBtn = document.getElementById('chatMaximizeBtn');
+        const maximizeIcon = document.getElementById('chatMaximizeIcon');
+
+        function toggleMaximize() {
+            chatContainer.classList.toggle('is-maximized');
+            if (chatContainer.classList.contains('is-maximized')) {
+                maximizeBtn.setAttribute('aria-label', 'Minimize chat');
+                maximizeBtn.setAttribute('title', 'Minimize chat');
+                maximizeIcon.classList.remove('fa-expand');
+                maximizeIcon.classList.add('fa-compress');
+            } else {
+                maximizeBtn.setAttribute('aria-label', 'Maximize chat');
+                maximizeBtn.setAttribute('title', 'Maximize chat');
+                maximizeIcon.classList.remove('fa-compress');
+                maximizeIcon.classList.add('fa-expand');
+            }
+        }
+        maximizeBtn.addEventListener('click', toggleMaximize);
+
+        function toggleChat() {
+            chatContainer.classList.toggle('chat-container-is-open');
+            if (chatContainer.classList.contains('chat-container-is-open')) {
+                userInput.focus();
+            }
+        }
+        launcherBtn.addEventListener('click', toggleChat);
+        closeBtn.addEventListener('click', toggleChat);
+
+        const chatHistory = document.getElementById("chatHistory");
+        const chatForm = document.getElementById("chatForm");
+        const sendBtn = document.getElementById("sendBtn");
+        const statusArea = document.getElementById('statusArea');
+
+        document.getElementById("clearBtn").onclick = () => {
+            chatHistory.innerHTML = "";
+            currentChatId = "";
+            pendingSql = "";
+            const welcomeDiv = document.createElement("div");
+            welcomeDiv.className = "msg msg-ai";
+            welcomeDiv.innerHTML = "Chat cleared. How can I assist you?";
+            chatHistory.appendChild(welcomeDiv);
+        };
+
+        function appendMessage(sender, text, isUser = false) {
+            const msgDiv = document.createElement("div");
+            msgDiv.className = `msg ${isUser ? "msg-user" : "msg-ai"}`;
+            const senderDiv = document.createElement("div");
+            senderDiv.className = "sender";
+            senderDiv.textContent = sender;
+            const bodyDiv = document.createElement("div");
+            bodyDiv.innerHTML = text;
+            msgDiv.appendChild(senderDiv);
+            msgDiv.appendChild(bodyDiv);
+            chatHistory.appendChild(msgDiv);
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+        function copyTable(btn) {
+            const table = btn.parentElement.querySelector('table');
+            let tsv = "";
+            for (let row of table.rows) {
+                let rowData = [];
+                for (let cell of row.cells) {
+                    rowData.push(cell.innerText.replace(/\r?\n|\r/g, " ").trim());
+                }
+                tsv += rowData.join("\t") + "\n";
+            }
+            navigator.clipboard.writeText(tsv).then(() => {
+                const originalSvg = btn.innerHTML;
+                btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="green" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin=" round">
+                    <polyline points="20 6 9 17 4 12"></polyline></svg>`;
+                    setTimeout(() => btn.innerHTML = originalSvg, 2000);
+            }).catch(err => console.error("Clipboard copy failed", err));
+        }
+        function generateTable(rows) {
+            if (!rows || rows.length === 0) return "";
+            const columns = Object.keys(rows[0]);
+
+            let html = `<div class="chat-table-wrapper">`;
+                html += `<button class="copy-table-btn" onclick="copyTable(this)" title="Copy table"><svg viewbox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`;
+            html += `<table class="chat-table"><thead><tr>`;
+            columns.forEach(col => {
+                let header = col.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').trim();
+                html += `<th>${header}</th>`;
+            });
+            html += `</tr></thead><tbody>`;
+            rows.forEach(row => {
+                html += `<tr>`;
+                columns.forEach(col => {
+                    let cellRounding = row[col];
+                    if (cellRounding !== null && !isNaN(cellRounding) && cellRounding.toString().includes('.')) {
+                    cellRounding = Math.round(parseFloat(cellRounding) * 100) / 100;
+                    }
+                    html += `<td>${cellRounding !== null ? cellRounding : '<i>null</i>'}</td>`;
+                });
+                html += `</tr>`;
+            });
+            html += `</tbody></table></div>`;
+            return html;
+        }
+
+        async function processChat(question, isApproval = false) {
+            if (question) {
+                appendMessage("You", question, true);
+            } else if (isApproval) {
+                appendMessage("You", "Approved the generated query.", true);
+            }
+            userInput.value = "";
+            statusArea.textContent = "AI is generating a response...";
+            sendBtn.disabled = true;
+            document.getElementById("clearBtn").disabled = true;
+            const TokenElement = document.querySelector('input[name="__RequestVerificationToken"]');
+            const Token = TokenElement ? TokenElement.value : "";
+
+            try {
+                const response = await fetch("?handler=Act", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "RequestVerificationToken": Token
+                    },
+                    body: JSON.stringify({
+                        query: question,
+                        confirmedSql: pendingSql,
+                        chatId: currentChatId
+                    })
+                });
+
+                if (!response.ok) throw new Error("Server error.");
+                const data = await response.json();
+
+                let htmlAnswer = data.answer;
+                if (data.rows) {
+                    htmlAnswer += generateTable(data.rows);
+                }
+
+                appendMessage("Assistant", htmlAnswer, false);
+                if (data.suggestedQuestion) {
+                    const suggestionDiv = document.createElement("div");
+                    suggestionDiv.className = "msg msg-ai";
+                    suggestionDiv.style.background = "transparent";
+                    suggestionDiv.style.boxShadow = "none";
+                    suggestionDiv.style.padding = "0px";
+                    suggestionDiv.style.marginTop = "8px";
+
+                    const suggestionBtn = document.createElement("button");
+                    suggestionBtn.className = "suggested-btn";
+                    suggestionBtn.innerHTML = `<strong>Suggested:</strong> ${data.suggestedQuestion}`;
+                    suggestionBtn.onclick = () => {
+                        suggestionDiv.remove();
+                        let userPrompt = data.suggestedQuestion.replace(/^Would you like me to /i, "").trim().replace(/\?$/, "");
+                        if (userPrompt.length > 0){
+                            userPrompt = userPrompt.charAt(0).toUpperCase() + userPrompt.slice(1);
+                        }
+                        processChat(userPrompt, false);
+
+                    };
+                    suggestionDiv.appendChild(suggestionBtn);
+                    chatHistory.appendChild(suggestionBtn);
+                    chatHistory.scrollTop = chatHistory.scrollHeight;
+                }
+                if (data.chatId) {
+                    currentChatId = data.chatId;
+                }
+                if (data.pendingSql) {
+                    pendingSql = data.pendingSql;
+
+                    const btnContainer = document.createElement("div");
+                    btnContainer.className = "msg msg-ai";
+                    btnContainer.style.background = "transparent";
+                    btnContainer.style.boxShadow = "none";
+
+                    const approveBtn = document.createElement("button");
+                    approveBtn.textContent = "Approve + Execute Query";
+                    approveBtn.style.padding = "px 16px";
+                    approveBtn.style.cursor = "pointer";
+                    approveBtn.style.marginTop = "5px";
+                    approveBtn.onclick = () => {
+                        btnContainer.remove();
+                        processChat("", true);
+                    };
+                    btnContainer.appendChild(approveBtn);
+                    chatHistory.appendChild(btnContainer);
+                    chatHistory.scrollTop = chatHistory.scrollHeight;
+                } else {
+                    pendingSql = "";        
+                }
+            } catch (err) {
+                console.error(err);
+                appendMessage("System", "An error has occurred connecting to the AI.", false);
+            } finally {
+                statusArea.textContent = "";
+                sendBtn.disabled = false;
+                document.getElementById("clearBtn").disabled = false;
+                userInput.focus();
+            }
+        }
+
+        chatForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const question = userInput.value.trim();
+            if (!question) return;
+            if (question && pendingSql) {
+                pendingSql = "";
+            }
+            processChat(question, false);
+        });
+    </script>
+</body>
+</html>

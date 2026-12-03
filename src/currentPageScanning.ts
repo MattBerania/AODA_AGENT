@@ -44,6 +44,8 @@ export function registerCurrentPageScanning(
       if (notify) {
         const message = outcome.status === "skipped"
           ? `OPS AODA skipped this page. ${outcome.reason}`
+          : outcome.status === "partial"
+          ? `OPS AODA partial scan. ${issues.length} findings. ${outcome.reason}`
           : issues.length === 0
           ? "Analyzed with no confirmed findings from the implemented checks."
           : `OPS AODA found ${issues.length} accessibility ${issues.length === 1 ? "finding" : "findings"}. See Problems for details.`;

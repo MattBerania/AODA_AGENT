@@ -202,3 +202,16 @@ test('mixed outcomes report exact coverage totals and reasons', async () => {
   assert.match(host.messages.warning[0], /skip.cshtml/);
   assert.match(host.messages.warning[0], /Permission denied/);
 });
+
+
+test('repository keeps partial demo findings and reports incomplete coverage', async () => {
+  const source = readFileSync(join(__dirname, 'fixtures/demo-index.cshtml'), 'utf8');
+  const uri = { toString: () => 'file:///demo/Index.cshtml' };
+  const host = makeHost({ discover: async () => [uri],
+    open: async () => ({ uri, version: 1, getText: () => source }) });
+  const result = await host.run();
+  assert.equal(result.outcomes[0].status, 'partial');
+  assert.equal(result.snapshots[0].issues.length, 1);
+  assert.match(host.messages.info[0], /partial 1/);
+  assert.match(host.messages.warning[0], /Anti-forgery/);
+});
