@@ -67,6 +67,15 @@ async function handleChatPrompt(
     }
 }
 
+const STRUCTURAL_FIX_RULES = new Set([
+    "document-title",
+    "landmark-main",
+    "heading-order",
+    "empty-heading",
+    "table-headers",
+    "media-captions",
+]);
+
 async function generateAiFix(
     api: typeof VSCode,
     errorContext: IssueContext,
@@ -80,13 +89,23 @@ async function generateAiFix(
             return null;
         }
         const isContrast = issue.ruleId === INLINE_TEXT_CONTRAST_RULE_ID;
-        const isFormControlName = issue.ruleId === "form-control-name";
-        const structuralGuidance = isFormControlName
-            ? 'Add a descriptive aria-label to the existing opening tag, or fill in its aria-label if blank. Use the control\'s purpose to choose the label. Do not add a separate <label> or wrap the control.'
+        const isStructural = STRUCTURAL_FIX_RULES.has(issue.ruleId);
+        const isFormControl = issue.ruleId === "form-control-name";
+        const isEmptyNameControl = isFormControl || issue.ruleId === "link-name" || issue.ruleId === "button-name";
+        const ruleSummary = isFormControl
+            ? "Form control has no accessible name."
+            : issue.ruleId === "link-name"
+                ? "Link has no accessible name."
+                : issue.ruleId === "button-name"
+                    ? "Button has no accessible name."
+                    : issue.message;
+        const guidance = isEmptyNameControl
+            ? "Add a descriptive aria-label to the existing opening tag."
             : rule.remediation;
         const langNote = lang === "fr"
             ? " Write any user-facing text attributes (such as alt, aria-label, or title) in French."
             : "";
+
         const prompt = isContrast
             ? `Fix the following AODA/WCAG inline text contrast violation.
 Rule: ${issue.ruleId} (${issue.message})
@@ -96,9 +115,18 @@ Original foreground colour token:
 ${originalText}
 
 Return only a single replacement 6-digit hex colour code (for example, #595959) that achieves at least a 4.5:1 WCAG AA contrast ratio against the background colour described above. Do not include quotes, semicolons, CSS properties, explanations, or code fences.`
-            : `Fix the following AODA/WCAG accessibility violation.
-Rule: ${issue.ruleId} (${isFormControlName ? rule.title : issue.message})
-Guidance: ${structuralGuidance}
+            : isStructural
+                ? `Fix the following AODA/WCAG accessibility violation.
+Rule: ${issue.ruleId} (${issue.message})
+Guidance: ${rule.remediation}
+
+Original code:
+${originalText}
+
+Return only the replacement HTML/Razor snippet to replace the original code above (for example, for <head> return <head> followed by <title>...</title>; for <video> return the opening <video> tag followed by a <track kind="captions"> tag).${langNote} Do not include explanations or code fences.`
+                : `Fix the following AODA/WCAG accessibility violation.
+Rule: ${issue.ruleId} (${ruleSummary})
+Guidance: ${guidance}
 
 Original code:
 ${originalText}

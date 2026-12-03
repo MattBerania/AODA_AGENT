@@ -14,6 +14,20 @@ type Pending = {
   document: VSCode.TextDocument;
 };
 
+const VOID_TAGS = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input",
+  "link", "meta", "param", "source", "track", "wbr",
+]);
+
+const STRUCTURAL_FIX_RULES = new Set([
+  "document-title",
+  "landmark-main",
+  "heading-order",
+  "empty-heading",
+  "table-headers",
+  "media-captions",
+]);
+
 function checkedRange(api: typeof VSCode, document: VSCode.TextDocument, source: SourceRange) {
   const { startLine, startCharacter, endLine, endCharacter } = source;
   if (![startLine, startCharacter, endLine, endCharacter].every(n => Number.isSafeInteger(n) && n >= 0) ||
@@ -34,7 +48,7 @@ function sourceMatches(document: VSCode.TextDocument, fileUri: string, version: 
 function isOpeningTagReplacement(original: string, replacement: string): boolean {
   const tag = /^<([a-z][\w-]*)/i.exec(original)?.[1]?.toLowerCase();
   if (!tag || !replacement.startsWith("<") || !replacement.endsWith(">") || replacement === original) return false;
-  const closing = tag === "input" || tag === "img" ? "" : `</${tag}>`;
+  const closing = VOID_TAGS.has(tag) ? "" : `</${tag}>`;
   let malformed = false;
   const tree = parse(replacement + closing, {
     sourceCodeLocationInfo: true,
@@ -53,6 +67,13 @@ function isOpeningTagReplacement(original: string, replacement: string): boolean
 function isHexColorReplacement(original: string, replacement: string): boolean {
   return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(replacement) &&
     replacement.toLowerCase() !== original.toLowerCase();
+}
+function isStructuralHtmlReplacement(original: string, replacement: string): boolean {
+  const trimmed = replacement.trim();
+  return trimmed.length > 0 &&
+    trimmed !== original.trim() &&
+    trimmed.includes("<") &&
+    trimmed.includes(">");
 }
 
 /** One review slot per panel. Only its opaque identifier crosses back on approval. */
@@ -89,15 +110,20 @@ export function createFixProposals(api: typeof VSCode, scanner: ScannerIntegrati
       const eol = document.eol === api.EndOfLine.CRLF ? "\r\n" : "\n";
       const replacementText = reply.replace(/\r\n|\r|\n/g, eol);
       const isContrast = issue.ruleId === INLINE_TEXT_CONTRAST_RULE_ID;
+      const isStructural = STRUCTURAL_FIX_RULES.has(issue.ruleId);
       const isValid = isContrast
         ? isHexColorReplacement(originalText, replacementText)
-        : isOpeningTagReplacement(originalText, replacementText);
+        : isStructural
+          ? isStructuralHtmlReplacement(originalText, replacementText)
+          : isOpeningTagReplacement(originalText, replacementText);
       if (!isValid) {
         return {
           status: "rejected",
           message: isContrast
             ? "Copilot must suggest a different 3- or 6-digit hex colour (e.g. #595959). Reopen the finding to retry."
-            : "Copilot must suggest a changed opening tag for this element. Reopen the finding to retry."
+            : isStructural
+              ? "Copilot must suggest a changed HTML fix for this element. Reopen the finding to retry."
+              : "Copilot must suggest a changed opening tag for this element. Reopen the finding to retry."
         };
       }
       const id = randomUUID();

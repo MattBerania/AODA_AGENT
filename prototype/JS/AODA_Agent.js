@@ -6,6 +6,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let requestId;
     let proposalId;
     let pendingUndoReload = false;
+    let needsListRefresh = false;
 
     const vscode = acquireVsCodeApi();
     const savedState = vscode.getState() || {};
@@ -186,7 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'link-name': {
             category: 'Navigation',
             title: 'Nom accessible du lien',
-            message: 'Les liens doivent posséder un nom accessible afin que les utilisateurs de technologies d’assistance puissent identifier leur destination.'
+            message: 'Les liens doivent posséder un nom accessible afin que les technologies d’assistance puissent identifier leur destination.'
         },
         'document-language': {
             category: 'Langue',
@@ -458,6 +459,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         else if (message.type === 'FIX_RESULT' && proposalId && proposalId === message.proposalId) {
+            if (message.status === 'applied' || message.status === 'verified' || message.status === 'unverified') {
+                needsListRefresh = true;
+            }
             const button = document.getElementById('applyFixBtn');
             const confirmBtn = document.getElementById('confirmPreviewFixBtn');
             const labels = t('labels');
@@ -757,7 +761,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <p>${escapeHTML(context.issue.fileUri)} · ${escapeHTML(t('line', context.issue.range.startLine + 1))}</p>
             <div class="code-block original-code clickable-code" role="button" tabindex="0" title="${escapeHTML(currentLang === 'fr' ? 'Cliquer pour ouvrir dans l’éditeur' : 'Click to jump to line in editor')}">${escapeHTML(context.originalText)}</div>
         `;
-        const originalCodeBlock = errorDesc.querySelector('.original-code');
+        const originalCodeBlock = errorDesc.querySelector?.('.original-code');
         const jumpToCode = () => {
             vscode.postMessage({
                 command: 'navigateToCode',
@@ -998,6 +1002,17 @@ ${styleBlocks}
         vscode.postMessage({ command: 'dismissFix' });
         detailChatView.classList.remove('active');
         errorListView.classList.add('active');
+
+        if (needsListRefresh) {
+            needsListRefresh = false;
+            if (activeTab === 'repo') {
+                sidebarContent.innerHTML = `<p style="padding: 15px;"><em>${escapeHTML(t('rescanningRepo'))}</em></p>`;
+                vscode.postMessage({ command: 'scanRepository' });
+            } else if (activeTab === 'page') {
+                sidebarContent.innerHTML = `<p style="padding: 15px;"><em>${escapeHTML(t('rescanningPage'))}</em></p>`;
+                vscode.postMessage({ command: 'scanCurrentPage' });
+            }
+        }
     });
 
     maximizeChatBtn.addEventListener('click', () => {
