@@ -1,5 +1,5 @@
 import { parse, type DefaultTreeAdapterMap } from "parse5";
-import type { AccessibilityIssue, ScanOutcome, CoverageNotice } from "../types/accessibility";
+import type { AccessibilityIssue, ScanOutcome, CoverageNotice, ScanOptions } from "../types/accessibility";
 import { readInlineContrast } from "./inlineContrast";
 import { getRule, INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
 import { hasUnsupportedRazorText, prepareRazor } from "./razor";
@@ -554,7 +554,25 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     : { status: "analyzed", issues: findings };
 }
 
-export function scanAccessibilityOutcome(source: string, fileUri: string): ScanOutcome {
+/** Route classified templates away from the HTML parser until their parser exists. */
+function templateOutcome(options: ScanOptions | undefined): ScanOutcome | undefined {
+  const template = options?.template;
+  if (!template || template.kind === "html") return undefined;
+  if (template.kind === "unclassified") return { status: "skipped", issues: [], reason: template.reason };
+  const name = template.source.split("/").at(-1)!;
+  const evidence = template.evidence === "templateUrl"
+    ? `referenced by templateUrl in ${name}`
+    : `*.component.html in a project configured by ${name}`;
+  return {
+    status: "skipped",
+    issues: [],
+    reason: `Angular component template (${evidence}). Angular template scanning is not yet available, so no checks were run.`,
+  };
+}
+
+export function scanAccessibilityOutcome(source: string, fileUri: string, options?: ScanOptions): ScanOutcome {
+  const routed = templateOutcome(options);
+  if (routed) return routed;
   try {
     return analyzeSource(source, fileUri);
   } catch (error) {

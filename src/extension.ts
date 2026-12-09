@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { createAngularTemplateIndex } from "./angularTemplates";
 import { registerCurrentPageScanning } from "./currentPageScanning";
 import { registerRepositoryScanning } from "./repositoryScanning";
 import { registerWorkspaceScanResults } from "./scanResults";
@@ -9,8 +10,10 @@ import type { ScannerIntegration } from "./types/scannerIntegration";
 
 export function activate(context: vscode.ExtensionContext): ScannerIntegration {
   const results = registerWorkspaceScanResults(vscode, context);
-  const scanner = registerCurrentPageScanning(vscode, context, results);
-  registerRepositoryScanning(vscode, context, results);
+  const templates = createAngularTemplateIndex(vscode);
+  context.subscriptions.push(templates);
+  const scanner = registerCurrentPageScanning(vscode, context, results, templates);
+  registerRepositoryScanning(vscode, context, results, templates);
   registerIssuePresentation(vscode, context, scanner);
   const agentProvider = registerAgentUI(vscode, context, scanner);
   registerAgentSidebar(vscode, context, agentProvider);

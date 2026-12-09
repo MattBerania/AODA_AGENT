@@ -100,6 +100,58 @@ matched the approved edit and a fresh scan cleared the finding at that location.
 **Applied** reports a confirmed edit alongside the scan outcome. **Unverified**
 means VS Code accepted the edit but the resulting buffer could not be confirmed.
 
+## Angular template routing
+
+Angular template scanning is under development
+([implementation plan](angular/implementation-plan.md)). The extension
+identifies Angular external templates and routes them away from the HTML
+parser, which misreads Angular binding syntax.
+
+`src/angularTemplates.ts` classifies `.html` documents using workspace evidence
+only. It never uses markup syntax and never executes TypeScript or application
+code:
+
+1. The nearest `angular.json` defines the Angular workspace, so nested
+   workspaces resolve to the innermost configuration. The file is read as data.
+2. Application entry documents (`architect.build` `index` options) keep the HTML route.
+3. A literal `templateUrl` in a `.ts` file inside the workspace, resolved
+   relative to that file, identifies an Angular template. This is the strongest
+   evidence.
+4. Otherwise, `*.component.html` inside a configured project root identifies
+   an Angular template by convention.
+5. Every other `.html` file keeps the ordinary HTML route, including files
+   that contain Angular-like syntax.
+
+Until Angular parsing is available, an identified template produces a
+`skipped` outcome with the evidence in its reason. It is never reported as
+clean. `scanAccessibilityOutcome(source, fileUri, { template })` receives the
+classification. Existing callers that omit it are unchanged, and `.cshtml`
+files are never reclassified.
+
+The index is built once at activation. Stage 1 finds `angular.json` files.
+Stage 2 reads `.ts` files only inside those workspaces, skipping
+`node_modules`, `bin`, `obj`, `dist`, `.git`, `.vs` and `.angular`. While
+stage 1 runs, `.html` files are skipped as initializing. After stage 1, only
+files inside Angular workspaces wait for stage 2.
+
+File watchers keep the index current. A `.ts` change re-reads that file only,
+and an `angular.json` or workspace-folder change rebuilds the index.
+Automatic rescans perform an in-memory lookup. When a file's classification
+changes, the active page is rescanned and other stored results for that file
+are removed. The repository command waits for the index before discovery. If
+discovery fails, `.html` files are skipped with the failure reason rather than
+routed as HTML.
+
+Limitations:
+
+- `templateUrl` values that are computed, concatenated or resolved through
+  path aliases are not followed.
+- References are read from saved `.ts` files.
+- `templateUrl` references outside an `angular.json` directory are ignored.
+- Paths are compared case-insensitively and without the URI scheme.
+- Angular-like syntax in an unidentified `.html` file is scanned as HTML and
+  can produce unreliable findings.
+
 ## Legacy Razor smoke check
 
 Use the **Run OPS AODA Agent** launch configuration and open

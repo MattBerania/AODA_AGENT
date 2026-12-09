@@ -244,6 +244,7 @@ Relevant test files:
 - `tests/repositoryScanning.test.cjs`
 - `tests/scanResults.test.cjs`
 - `tests/fixProposals.test.cjs`
+- `tests/angularTemplates.test.cjs`
 
 Use detector tests for rule changes.
 

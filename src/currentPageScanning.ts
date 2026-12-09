@@ -2,6 +2,7 @@ import { extname } from "node:path";
 import type * as VSCode from "vscode";
 import { scanAccessibilityOutcome } from "./accessibility/scanner";
 import { OPEN_AGENT_UI_COMMAND } from "./agentUI";
+import type { AngularTemplateIndex } from "./angularTemplates";
 import { createScanResults, type ScanResults } from "./scanResults";
 import type { AccessibilityIssue } from "./types/accessibility";
 import type { ScannerIntegration, ScanSnapshot } from "./types/scannerIntegration";
@@ -19,6 +20,7 @@ export function registerCurrentPageScanning(
   api: typeof VSCode,
   context: Pick<VSCode.ExtensionContext, "subscriptions">,
   workspaceResults?: ScanResults,
+  templates?: AngularTemplateIndex,
 ): ScannerIntegration {
   const results = workspaceResults ?? createScanResults(api);
   if (!workspaceResults) context.subscriptions.push(results);
@@ -33,7 +35,8 @@ export function registerCurrentPageScanning(
     if (publishCurrent && !workspaceResults) results.clear();
     scanningCurrentPage = true;
     try {
-      const outcome = scanAccessibilityOutcome(document.getText(), document.uri.toString());
+      const outcome = scanAccessibilityOutcome(document.getText(), document.uri.toString(),
+        { template: templates?.classify(document.uri) });
       if (outcome.status === "failed") throw new Error(outcome.reason);
       const issues = outcome.issues;
       const snapshot = results.set(document, outcome);
@@ -141,6 +144,20 @@ export function registerCurrentPageScanning(
     if (scheduledDocument === document) cancelPendingScan();
     if (latestScan?.fileUri === document.uri.toString()) invalidateResults();
   });
+  // A classification change makes earlier results stale. Rescan the active page
+  // and drop other stored results; the index lookup itself never walks the workspace.
+  if (templates) context.subscriptions.push(templates.onDidChange(() => {
+    if (disposed) return;
+    const active = api.window.activeTextEditor?.document;
+    for (const fileUri of templates.takeReclassified()) {
+      if (active && isSupportedDocument(active) && active.uri.toString() === fileUri) {
+        cancelPendingScan();
+        scanDocument(active, false);
+      } else if (workspaceResults) {
+        results.remove(fileUri);
+      }
+    }
+  }));
 
   context.subscriptions.push(command, edits, activeEditor, closedDocuments, {
     dispose() {
