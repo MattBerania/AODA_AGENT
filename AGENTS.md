@@ -245,6 +245,7 @@ Relevant test files:
 - `tests/scanResults.test.cjs`
 - `tests/fixProposals.test.cjs`
 - `tests/angularTemplates.test.cjs`
+- `tests/angularParsing.test.cjs`
 
 Use detector tests for rule changes.
 

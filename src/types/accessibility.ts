@@ -1,3 +1,5 @@
+import type { AngularCompilerState } from "../accessibility/angularCompiler";
+
 /**
  * A location in source text.
  *
@@ -88,4 +90,6 @@ export type TemplateClassification =
 
 export interface ScanOptions {
   readonly template?: TemplateClassification;
+  /** Required to parse Angular templates. When absent, Angular templates are skipped. */
+  readonly angularCompiler?: AngularCompilerState;
 }

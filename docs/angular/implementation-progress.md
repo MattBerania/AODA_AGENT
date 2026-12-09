@@ -1,7 +1,7 @@
 # OPS AODA Agent: Angular Implementation Progress
 
-**Status:** Phase 0 complete (2026-12-09). Phase 1 implemented and verified (2026-12-09); awaiting Matthew's review.  
-**Current phase:** Phase 1 — Angular template identification (Ready for review)  
+**Status:** Phase 0 complete (2026-12-09). Phase 1 implemented and verified (2026-12-09); awaiting Matthew's review. Phase 2 implemented (2026-12-09); automated checks pass, Extension Development Host check pending.  
+**Current phase:** Phase 2 — Angular parsing (Ready for review; manual Extension Development Host check outstanding)  
 **Owner:** Matthew  
 **Target:** eApprovals (Angular 18)  
 **Initial milestone:** Thursday, December 10, 2026
@@ -14,7 +14,7 @@ Read alongside [`implementation-plan.md`](implementation-plan.md) and the reposi
 | --- | --- | --- | --- |
 | 0 | Repository analysis | Complete | Baseline, inventory and design reviewed. Architecture and final decisions approved by Matthew on 2026-12-09 (Section 2). |
 | 1 | Angular template identification | Ready for review | Implemented 2026-12-09. `npm run typecheck` exits 0. `npm test` passes 410 of 410 tests (394 existing + 16 new). Manual Extension Development Host check not performed. See the log entry. |
-| 2 | Angular parsing | Not started | Blocked: organizational dependency approval required before installing `@angular/compiler@18.2.14` |
+| 2 | Angular parsing | Ready for review | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew). `npm run typecheck` exits 0. `npm test` passes 423 of 423 (410 existing, of which 3 expectations changed intentionally, + 13 new). The Extension Development Host check has **not** been performed: VS Code was mid-update and refused to start a new instance. Matthew will run it manually. See the log entry. |
 | 3 | Dynamic value handling | Not started | Pending AST integration |
 | 4 | Existing detector compatibility | Not started | Pending detector inventory and value handling |
 | 5 | Scanner integration | Not started | Pending compatible detector implementation |
@@ -39,7 +39,11 @@ Allowed status values: Not started, In progress, Blocked, Ready for review, Comp
 | Compiler unavailable | **Final 2026-12-09:** `skipped` with an explicit reason. Unexpected execution errors remain `failed`. |
 | Unresolved values | **Final 2026-12-09:** no confirmed-violation diagnostics from unresolved values. Limitations are recorded through existing `ScanOutcome` mechanisms where practical. |
 | Inline contrast (Angular) | **Final 2026-12-09:** enable narrow static inline analysis in Phase 4, subject to compatibility testing |
-| Dependency gate | **Final 2026-12-09:** organizational dependency approval is required before installing `@angular/compiler` |
+| Dependency gate | **Final 2026-12-09:** organizational dependency approval is required before installing `@angular/compiler`. **Satisfied 2026-12-09:** Matthew confirmed approval for 18.2.14; installed with an exact pin. |
+| Compiler state delivery (Phase 2) | **Approved 2026-12-09:** the extension owns one loader and passes its state through `ScanOptions.angularCompiler`, so the scanner stays a pure function of its inputs (no module-level singleton) |
+| Whitespace (Phase 2) | **Approved 2026-12-09:** `preserveWhitespaces: true` so every text node keeps its source span |
+| Angular parse errors (Phase 2) | **Approved 2026-12-09:** any error-level compiler diagnostic produces `skipped` with the first error's location, matching the HTML route. A `partial` policy may be revisited in Phase 4. |
+| Extension host verification (Phase 2) | **Approved 2026-12-09:** automated real-host run via `--extensionTestsPath`; replaced by a manual F5 check because VS Code was updating (see the Phase 2 log) |
 | Fixtures | **Final 2026-12-09:** synthetic Angular 18 fixtures until authorized eApprovals templates are available |
 | Scanning mode | Unrendered static analysis |
 | HTML/Razor | Preserve existing support; further development paused |
@@ -145,16 +149,16 @@ Approved items are recorded in Section 2. The following remain open:
 
 | Item | Status / next action |
 | --- | --- |
-| Organizational dependency approval for `@angular/compiler@18.2.14` (+ `tslib`) | **Blocker for Phase 2** (not for Phase 1). Package an unsupported Angular release only for the proof of concept. Evaluate a maintained version before enterprise deployment. The compiler adds about 9.2 MB to the VSIX, and there is no `.vscodeignore`. |
+| Organizational dependency approval for `@angular/compiler@18.2.14` (+ `tslib`) | **Resolved 2026-12-09:** Matthew confirmed approval; installed 18.2.14 (exact) and `tslib@2.9.1`. `npm audit` reports 7 high-severity XSS/sanitization advisories for `@angular/compiler` ≤ 18.2.14 or ≤ 19.2.25 (for example GHSA-g93w-mfhg-p222, GHSA-jrmj-c5cx-3cw6, GHSA-v4hv-rgfq-gp49). They concern code Angular generates for running applications; the extension only calls `parseTemplate()`. 18.x will not receive fixes, so a maintained version must be evaluated before enterprise deployment. The VSIX will grow by about 9 MB, and there is no `.vscodeignore`. |
 | Outcome when the compiler is unavailable | **Resolved 2026-12-09:** `skipped` with an explicit reason; unexpected errors stay `failed` (Section 2) |
 | Ambiguous-syntax marker set and outcome | **Resolved 2026-12-09:** no syntax-based skip or reclassification. Unrecognized files stay on the HTML route, and the limitation is documented. |
 | Surfacing unresolved per-element decisions | **Resolved 2026-12-09:** no confirmed-violation diagnostics from unresolved values. Limitations use existing `ScanOutcome` mechanisms where practical. The exact notice granularity will be settled per detector in Phases 3–4. |
 | `inline-text-contrast` on the Angular route | **Resolved 2026-12-09:** enable narrow static analysis in Phase 4, subject to compatibility testing |
 | Route-aware detector helpers | Accepted consequence of per-attribute resolution: `mayHaveNameFromContent`, `formControlMayHaveName` and the ID/`for` checks need a narrowly scoped Angular branch. Razor logic stays unchanged. |
-| Angular 18.1 `@let` and block syntax options | To verify in Phase 2 against the real package (`parseTemplate` option defaults are not yet verified) |
-| Type-only imports under `Node16` | To verify in Phase 2 (a `resolution-mode` import attribute may be required) |
-| CRLF / UTF-16 span fidelity of Angular source spans | To verify in Phase 2. The plan is to compute ranges from offsets against the original source. |
-| Extension host ESM loading | To verify in the Extension Development Host during Phase 2 (dynamic `import()` from CommonJS ran correctly with Node 24 in the Phase 0 probe) |
+| Angular 18.1 `@let` and block syntax options | **Verified 2026-12-09 (Phase 2):** in 18.2.14, `parseTemplate()` enables both block syntax and `@let` by default (`tokenizeBlocks: enableBlockSyntax ?? true`, `tokenizeLet: enableLetSyntax ?? true`). Tests cover `@let`. |
+| Type-only imports under `Node16` | **Verified 2026-12-09 (Phase 2):** TypeScript 7.0.2 reports TS1541/TS1542 without the attribute. `import type … with { "resolution-mode": "import" }` type-checks, and the emitted CommonJS keeps a native `import()`. |
+| CRLF / UTF-16 span fidelity of Angular source spans | **Verified 2026-12-09 (Phase 2):** Angular offsets index the original string (CRLF is not normalized in offsets). Ranges are recomputed from offsets; tests cover LF/CRLF, surrogate pairs and multiline tags. |
+| Extension host ESM loading | **Not yet verified.** The automated `--extensionTestsPath` run could not start because the installed VS Code 1.149.0 was mid-update ("Code is currently being updated"). Dynamic `import()` of the real package from the built CommonJS passes under Node 24 in `npm test`. Matthew will perform the manual F5 check (Section 8). |
 | eApprovals access and representative fixtures | Not available in this workspace; use synthetic fixtures until authorized samples are provided |
 | Bradley coordination | Not required for Phases 1–4. `fixProposals.ts`/`agentUI.ts` depend only on `ruleId` and ranges, and the rule IDs are unchanged. Angular-specific fix safety (for example, proposing `alt` when `[alt]` exists) should be raised before Phase 5. |
 
@@ -163,8 +167,8 @@ Approved items are recorded in Section 2. The following remain open:
 ### Minimum target
 
 - [x] Repository analysis completed and integration approach approved. *(Phase 0 approved and completed 2026-12-09.)*
-- [ ] Compiler integration and Angular template routing verified. *(Template routing verified by automated tests 2026-12-09; compiler integration pending Phase 2.)*
-- [ ] AST traversal and missing/known/unresolved value handling established.
+- [ ] Compiler integration and Angular template routing verified. *(Template routing verified by automated tests 2026-12-09. Compiler integration verified with the real package in automated tests 2026-12-09; the Extension Development Host check is pending.)*
+- [ ] AST traversal and missing/known/unresolved value handling established. *(AST traversal and the adapter are complete (Phase 2). Value handling is Phase 3.)*
 - [ ] At least one existing detector works end to end on an Angular template with accurate source location.
 
 ### Stretch target
@@ -277,6 +281,54 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 - **Developer review:** Pending
 - **Next action:** Matthew reviews Phase 1. Phase 2 requires organizational dependency approval for `@angular/compiler@18.2.14`.
 
+### 2026-12-09 — Phase 2: Angular parsing
+
+- **Status:** Ready for review. Automated checks pass. The Extension Development Host check is outstanding (manual).
+- **Branch / commit:** `Angular_Integration` @ `6358895` (Phase 1, committed by Matthew). Phase 2 changes are uncommitted on top of it.
+- **Summary:** Added the real Angular compiler, a background loader, and `parseAngularTemplate()`. It converts `parseTemplate()` output into parse5-shaped elements and text for the existing detectors. Angular metadata, control-flow paths and original source locations are kept alongside. Angular templates never fall back to parse5. Every Angular outcome is `skipped` (or `failed` on an internal error) until detectors are adapted. HTML and CSHTML behaviour is unchanged.
+- **AST facts verified against 18.2.14 before implementing** (source on GitHub, then the installed package):
+  - Block syntax and `@let` are on by default.
+  - HTML errors return `nodes: []`, while binding and expression errors return nodes plus errors.
+  - `*directive` wraps the host in a `Template` that **reuses the host's** `attributes`/`inputs`/`outputs` arrays (`templateAttrs.length > 0`). `<ng-template>` has `templateAttrs: []`.
+  - `ng-container` is an `Element`. Namespaces arrive as `:svg:path`.
+  - Default leading trivia makes text `sourceSpan.start` skip whitespace, so `fullStart` is used for text.
+  - Void elements have `endSourceSpan: null`. Self-closing tags reuse the start span. An implicitly closed `<p>` has a `sourceSpan` covering only its start tag.
+  - Duplicate attributes are both kept, with no error.
+  - Importing the module calls `publishFacade(global)`.
+- **Files changed and why:**
+  - `package.json` / `package-lock.json`: `@angular/compiler` `18.2.14` (exact); the new test file in `npm test`. npm's reformatting of `package.json` was reverted.
+  - `src/accessibility/angularCompiler.ts` (new): `createAngularCompilerLoader()` with an injectable importer and states `loading`/`ready`/`unavailable`. Loads once, never rejects, and checks that `parseTemplate` exists.
+  - `src/accessibility/angular.ts` (new): `parseAngularTemplate()`, `createLineMap()`, and a `TmplAstVisitor` adapter. Implementing the visitor interface makes TypeScript check that every node type is handled. Unexpected nodes throw, which produces `failed`.
+  - `src/types/accessibility.ts`: `ScanOptions.angularCompiler`.
+  - `src/accessibility/scanner.ts`: `angularOutcome()`. The Angular route now runs inside the `try`, so internal errors become `failed`.
+  - `src/currentPageScanning.ts`: passes the compiler state. Templates skipped while loading are rescanned (active page) or removed (other results) once loading settles, reusing the Phase 1 refresh path.
+  - `src/repositoryScanning.ts`: passes the state; the command awaits `compiler.load()` before discovery.
+  - `src/extension.ts`: starts the load without awaiting it; shows one warning if loading fails.
+  - `tests/angularParsing.test.cjs` (new, 13 tests, real compiler); `tests/angularTemplates.test.cjs` (3 reason-text expectations updated intentionally; the consistency test now uses the real compiler); `tests/helpers/scanHost.cjs` (optional `compiler`).
+  - `AGENTS.md` (test list); `docs/scanner-reference.md` (Angular parsing section).
+- **Tests / commands / actual results:**
+  - `npm run typecheck` exited 0.
+  - `npm test` passed 423 of 423 with exit 0.
+  - The built output's only runtime reference to the compiler is the dynamic `import()` in `dist/accessibility/angularCompiler.js`.
+  - `npm audit` reported 1 high-severity package (`@angular/compiler`, 7 advisories; see Section 5).
+  - The Extension Development Host run (`Code.exe <fixture workspace> --extensionDevelopmentPath --extensionTestsPath`, temporary profile, `--disable-extensions`) failed twice before activation with "Code is currently being updated". Not performed.
+- **Acceptance criteria:**
+  - Met in automated tests with the real compiler: representative Angular 18 syntax parses and traverses, and each element is visited once (including `*ngFor`/`*ngIf` hosts). Covered syntax includes static markup, all binding kinds, events, interpolation, ICU, structural directives, `@if`/`@else if`/`@else`, `@for`/`@empty`, `@switch`, `@defer`, `@let`, nested templates, `ng-container`, `ng-content` and custom components.
+  - Exclusive, conditional, repeated, fragment and container steps are recorded. Separate blocks get separate group IDs.
+  - Source locations: offsets map to the original text for LF/CRLF, UTF-16 surrogate pairs, multiline attributes, nested control flow, closing tags, and void, self-closing and implicitly closed elements.
+  - Malformed templates produce `skipped` with a located reason; compiler unavailable or failing to initialize produces `skipped`; internal errors produce `failed`. HTML and CSHTML outcomes are identical with any compiler state.
+  - Remaining: the compiler load in the supported extension host (manual check).
+- **Limitations:**
+  - Every Angular template is `skipped` until detectors are adapted (Phase 4), so the repository summary lists each one as not analyzed.
+  - `#ref` targets of `else`/`ngTemplateOutlet` are recorded but not resolved.
+  - `ngSwitchCase` and other non-`ngIf`/`ngFor` structural directives are treated as fragments.
+  - Unescaped `@`, `{` and `}` in text are parse errors (same as Angular).
+  - The compiler sets `globalThis.ng.ɵcompilerFacade` in the shared extension host.
+  - The minimum supported VS Code (1.95) host was not tested.
+  - VSIX packaging was not checked.
+- **Developer review:** Pending
+- **Next action:** Matthew runs the manual check in Section 8 and reviews Phase 2. Phase 3 (dynamic value handling) must not start without approval.
+
 ### Entry template (copy for future sessions)
 
 <!--
@@ -296,4 +348,13 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ## 8. Next session
 
-Phase 1 is implemented and ready for review. Do not start Phase 2 until Matthew approves Phase 1 and organizational approval for `@angular/compiler@18.2.14` is recorded. Recommended before or alongside approval: a manual Extension Development Host check that opens `tests/fixtures/angular/workspace` and confirms the skipped outcomes for the Angular fixtures and the analyzed outcomes for the HTML fixtures.
+Phase 2 is implemented and ready for review. Before approving it, perform the outstanding Extension Development Host check:
+
+1. Let the pending VS Code update finish (or restart VS Code). While an update is in progress, no new instance, including the Extension Development Host, can start.
+2. Temporarily change the first `args` entry of **Run OPS AODA Agent** in `.vscode/launch.json` to `${workspaceFolder}/tests/fixtures/angular/workspace`, or use **File > Open Folder** in the host. Press F5.
+3. Open `src/app/app.component.html` and run **OPS AODA: Scan Current Page**. Expect: "OPS AODA skipped this page. Angular component template (referenced by templateUrl in app.component.ts). Parsed 10 elements, but accessibility checks for Angular templates are not yet available, so no checks were run." Expect no warning that the parser could not be loaded.
+4. Open `src/assets/help.html` and scan. Expect an analyzed result with an `image-text-alternative` finding (the documented HTML-route limitation).
+5. Run **OPS AODA: Scan Repository**. Expect no "still loading" reasons, and no failures.
+6. Record the outcome (and `process.versions.node` if available) in this document.
+
+Do not start Phase 3 until Matthew approves Phase 2.

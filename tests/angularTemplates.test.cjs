@@ -6,6 +6,7 @@ const {
   createAngularTemplateIndex, extractTemplateUrls, parseAngularWorkspace, resolveTemplateUrl,
 } = require('../dist/angularTemplates.js');
 const { scanAccessibilityOutcome } = require('../dist/accessibility/scanner.js');
+const { createAngularCompilerLoader } = require('../dist/accessibility/angularCompiler.js');
 const { scanRepositoryFiles, registerRepositoryScanning, SCAN_REPOSITORY_COMMAND } = require('../dist/repositoryScanning.js');
 const { makeDocument, makeHost } = require('./helpers/scanHost.cjs');
 
@@ -277,9 +278,9 @@ test('scanner routing: Angular templates and unclassified files are skipped, nev
   assert.ok(scanAccessibilityOutcome(source, fileUri).issues.length > 0);
   for (const [template, reason] of [
     [{ kind: 'angular', evidence: 'templateUrl', source: '/repo/workspace/src/app/app.component.ts' },
-      'Angular component template (referenced by templateUrl in app.component.ts). Angular template scanning is not yet available, so no checks were run.'],
+      'Angular component template (referenced by templateUrl in app.component.ts). The Angular template parser is not initialized, so no checks were run.'],
     [{ kind: 'angular', evidence: 'convention', source: '/repo/workspace/angular.json' },
-      'Angular component template (*.component.html in a project configured by angular.json). Angular template scanning is not yet available, so no checks were run.'],
+      'Angular component template (*.component.html in a project configured by angular.json). The Angular template parser is not initialized, so no checks were run.'],
     [{ kind: 'unclassified', reason: 'Angular template classification is still initializing, so no checks were run.' },
       'Angular template classification is still initializing, so no checks were run.'],
   ]) {
@@ -305,14 +306,16 @@ test('current-file and repository scanning classify every fixture consistently; 
   const { api } = makeIndexApi(fixtures);
   const index = createAngularTemplateIndex(api);
   await index.ready();
+  const compiler = createAngularCompilerLoader();
+  await compiler.load();
   const documents = Object.keys(expected).map((path) => makeDocument(fixtures.get(path), 'file://' + path));
   const razor = readFileSync(join(__dirname, 'fixtures', 'legacy', 'contact.cshtml'), 'utf8');
   documents.push(makeDocument(razor, 'file:///repo/workspace/Views/contact.cshtml'));
 
-  const host = makeHost(documents[0], true, index);
+  const host = makeHost(documents[0], true, index, compiler);
   const repository = await scanRepositoryFiles({
     workspace: { openTextDocument: async (target) => documents.find((document) => document.uri === target) },
-  }, documents.map((document) => document.uri), undefined, index);
+  }, documents.map((document) => document.uri), undefined, index, compiler);
 
   for (const [position, document] of documents.entries()) {
     const current = host.integration.refreshDocument(document);
@@ -323,7 +326,7 @@ test('current-file and repository scanning classify every fixture consistently; 
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
       assert.equal(current.status, 'skipped', path);
-      assert.match(current.reason, /Angular template scanning is not yet available/);
+      assert.match(current.reason, /Parsed \d+ elements?, but accessibility checks for Angular templates are not yet available/);
       assert.deepEqual(host.collection.entries.get(document.uri), [], path);
     } else {
       assert.notEqual(current.status, 'skipped', path);

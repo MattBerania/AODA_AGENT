@@ -122,11 +122,13 @@ code:
 5. Every other `.html` file keeps the ordinary HTML route, including files
    that contain Angular-like syntax.
 
-Until Angular parsing is available, an identified template produces a
-`skipped` outcome with the evidence in its reason. It is never reported as
-clean. `scanAccessibilityOutcome(source, fileUri, { template })` receives the
-classification. Existing callers that omit it are unchanged, and `.cshtml`
-files are never reclassified.
+An identified template is parsed by the Angular compiler (see below) and never
+falls back to the HTML parser. Accessibility checks are not yet adapted to
+Angular, so the outcome is always `skipped` with the evidence and the parse
+result in its reason. It is never reported as clean.
+`scanAccessibilityOutcome(source, fileUri, { template, angularCompiler })`
+receives the classification and the compiler state. Existing callers that omit
+them are unchanged, and `.cshtml` files are never reclassified.
 
 The index is built once at activation. Stage 1 finds `angular.json` files.
 Stage 2 reads `.ts` files only inside those workspaces, skipping
@@ -151,6 +153,62 @@ Limitations:
 - Paths are compared case-insensitively and without the URI scheme.
 - Angular-like syntax in an unidentified `.html` file is scanned as HTML and
   can produce unreliable findings.
+
+## Angular template parsing
+
+`@angular/compiler` 18.2.14 is ESM-only and the extension compiles to
+CommonJS. `src/accessibility/angularCompiler.ts` loads it once with a dynamic
+`import()` at activation, without blocking HTML or Razor scanning. Scanning
+stays synchronous and reads the loader's current state:
+
+| State | Angular template outcome |
+| --- | --- |
+| Loading | `skipped`: the parser is still loading. Results recorded while loading are refreshed once it settles, and the repository command waits for it. |
+| Unavailable | `skipped` with the load error. One warning is shown at activation. |
+| Ready, parse errors | `skipped` with the first error's line and column and a count of the others |
+| Ready, parsed | `skipped`: the element count, and that Angular checks are not yet available |
+| Unexpected internal error | `failed` |
+
+`parseAngularTemplate()` in `src/accessibility/angular.ts` calls
+`parseTemplate()` with whitespace preserved. It reads the template text only
+and never compiles or runs application code. An adapter converts the result
+into parse5-shaped nodes that the existing detectors read:
+
+- Only rendered elements (native elements and custom component hosts) and
+  text become nodes. `attrs` holds static attributes only, with the first of
+  any duplicates, as parse5 does. HTML element names are lowercased; SVG and
+  MathML keep their namespace and case.
+- Bindings (property, attribute, class, style, animation, two-way and
+  interpolation), events, references and template variables are kept in
+  `elementInfo` with their expressions, unevaluated expression ASTs and spans.
+  Interpolated text and ICU expressions are text nodes marked as dynamic.
+- `ng-container`, `ng-template`, `ng-content` and control-flow blocks are not
+  DOM elements. Their children attach to the nearest rendered ancestor, and
+  each node records a control-flow path: `exclusive` (branches of one `@if`,
+  `@switch`, `@for`/`@empty` or `@defer` group), `conditional` (`*ngIf`,
+  `ng-content` fallback), `repeated` (`@for`, `*ngFor`), `fragment`
+  (`ng-template` and other structural directives) and `container`. Only
+  branches of the same exclusive group are mutually exclusive.
+- A `*directive` element is visited once even though Angular wraps it in a
+  template that shares its attributes.
+- Locations use Angular's UTF-16 offsets into the original text. Lines and
+  columns are recomputed with `\r\n`, `\r` and `\n` as line breaks, matching
+  parse5 and VS Code. Void and self-closing elements have no end tag location.
+  An implicitly closed element spans its content.
+
+Limitations:
+
+- Angular 18 is outside Angular's support window, and npm reports XSS
+  advisories for 18.2.14. They concern the code Angular generates for a
+  running application, not `parseTemplate()`, but the version must be
+  replaced before enterprise use.
+- Importing the compiler sets the process-wide `globalThis.ng.ɵcompilerFacade`
+  in the shared extension host.
+- `#ref` targets of `else`, `ngTemplateOutlet` and similar inputs are recorded
+  but not resolved. Their `ng-template` content is treated as a reusable
+  fragment.
+- Angular 17+ requires `@`, `{` and `}` in text to be escaped. Unescaped
+  occurrences are parse errors, as they are for Angular's own compiler.
 
 ## Legacy Razor smoke check
 

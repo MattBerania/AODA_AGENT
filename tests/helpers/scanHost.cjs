@@ -32,7 +32,7 @@ function makeDocument(source, uriString = 'file:///demo/contact.cshtml') {
 }
 
 // Only the VS Code boundary is simulated. The real scanner processes the text.
-function makeHost(document, sharedResults = false, templates = undefined) {
+function makeHost(document, sharedResults = false, templates = undefined, compiler = undefined) {
   const commands = new Map();
   const messages = { info: [], warning: [], error: [] };
   const collection = {
@@ -106,7 +106,7 @@ function makeHost(document, sharedResults = false, templates = undefined) {
   };
   const context = { subscriptions: [] };
   const results = sharedResults ? registerWorkspaceScanResults(api, context) : undefined;
-  const integration = registerCurrentPageScanning(api, context, results, templates);
+  const integration = registerCurrentPageScanning(api, context, results, templates, compiler);
   return {
     api, collection, messages, context, commands, integration, events, results,
     run: () => commands.get(SCAN_CURRENT_PAGE_COMMAND)(),

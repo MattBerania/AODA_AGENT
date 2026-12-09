@@ -1,6 +1,7 @@
 import type * as VSCode from "vscode";
 import { scanAccessibilityOutcome } from "./accessibility/scanner";
 import type { AngularTemplateIndex } from "./angularTemplates";
+import type { AngularCompilerLoader } from "./accessibility/angularCompiler";
 import type { ScanOutcome } from "./types/accessibility";
 import type { ScanSnapshot } from "./types/scannerIntegration";
 import type { ScanResults } from "./scanResults";
@@ -17,6 +18,7 @@ export async function scanRepositoryFiles(
   files: readonly VSCode.Uri[],
   results?: ScanResults,
   templates?: AngularTemplateIndex,
+  compiler?: AngularCompilerLoader,
 ): Promise<RepositoryScanResult> {
   const snapshots: ScanSnapshot[] = [];
   const failures: { fileUri: string; message: string }[] = [];
@@ -32,7 +34,7 @@ export async function scanRepositoryFiles(
       }
       const version = document.version;
       const outcome = scanAccessibilityOutcome(document.getText(), document.uri.toString(),
-        { template: templates?.classify(document.uri) });
+        { template: templates?.classify(document.uri), angularCompiler: compiler?.state() });
       if (document.isClosed || document.version !== version) {
         outcomes.push({ fileUri: uri.toString(), status: "skipped", issues: [], reason: "Document changed or closed during analysis." });
         continue;
@@ -76,6 +78,7 @@ export function registerRepositoryScanning(
   context: Pick<VSCode.ExtensionContext, "subscriptions">,
   results?: ScanResults,
   templates?: AngularTemplateIndex,
+  compiler?: AngularCompilerLoader,
 ): void {
   let running = false;
   let previousFiles = new Set<string>();
@@ -97,15 +100,17 @@ export function registerRepositoryScanning(
 
       running = true;
       try {
-        // Classification must be complete so Angular templates are not scanned as HTML.
+        // Classification must be complete so Angular templates are not scanned as HTML,
+        // and the compiler load must settle so templates are not skipped as still loading.
         if (templates) await templates.ready();
+        if (compiler) await compiler.load();
         const files = await discoverSupportedFiles(api);
         const currentFiles = new Set(files.map((uri) => uri.toString()));
         for (const fileUri of previousFiles) {
           if (!currentFiles.has(fileUri)) results?.remove(fileUri);
         }
         previousFiles = currentFiles;
-        const result = await scanRepositoryFiles(api, files, results, templates);
+        const result = await scanRepositoryFiles(api, files, results, templates, compiler);
         const analyzed = result.outcomes.filter((entry) => entry.status === "analyzed").length;
         const partial = result.outcomes.filter((entry) => entry.status === "partial").length;
         const skipped = result.outcomes.filter((entry) => entry.status === "skipped").length;

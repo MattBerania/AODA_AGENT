@@ -3,6 +3,7 @@ import type * as VSCode from "vscode";
 import { scanAccessibilityOutcome } from "./accessibility/scanner";
 import { OPEN_AGENT_UI_COMMAND } from "./agentUI";
 import type { AngularTemplateIndex } from "./angularTemplates";
+import type { AngularCompilerLoader } from "./accessibility/angularCompiler";
 import { createScanResults, type ScanResults } from "./scanResults";
 import type { AccessibilityIssue } from "./types/accessibility";
 import type { ScannerIntegration, ScanSnapshot } from "./types/scannerIntegration";
@@ -21,6 +22,7 @@ export function registerCurrentPageScanning(
   context: Pick<VSCode.ExtensionContext, "subscriptions">,
   workspaceResults?: ScanResults,
   templates?: AngularTemplateIndex,
+  compiler?: AngularCompilerLoader,
 ): ScannerIntegration {
   const results = workspaceResults ?? createScanResults(api);
   if (!workspaceResults) context.subscriptions.push(results);
@@ -30,13 +32,17 @@ export function registerCurrentPageScanning(
   let scheduledDocument: VSCode.TextDocument | undefined;
   let disposed = false;
   let scanningCurrentPage = false;
+  /** Angular templates skipped because the compiler was still loading. */
+  const awaitingCompiler = new Set<string>();
 
   function scanDocument(document: VSCode.TextDocument, notify: boolean, publishCurrent = true): ScanSnapshot {
     if (publishCurrent && !workspaceResults) results.clear();
     scanningCurrentPage = true;
     try {
-      const outcome = scanAccessibilityOutcome(document.getText(), document.uri.toString(),
-        { template: templates?.classify(document.uri) });
+      const template = templates?.classify(document.uri);
+      const angularCompiler = compiler?.state();
+      if (template?.kind === "angular" && angularCompiler?.status === "loading") awaitingCompiler.add(document.uri.toString());
+      const outcome = scanAccessibilityOutcome(document.getText(), document.uri.toString(), { template, angularCompiler });
       if (outcome.status === "failed") throw new Error(outcome.reason);
       const issues = outcome.issues;
       const snapshot = results.set(document, outcome);
@@ -146,10 +152,9 @@ export function registerCurrentPageScanning(
   });
   // A classification change makes earlier results stale. Rescan the active page
   // and drop other stored results; the index lookup itself never walks the workspace.
-  if (templates) context.subscriptions.push(templates.onDidChange(() => {
-    if (disposed) return;
+  function refreshStale(fileUris: Iterable<string>): void {
     const active = api.window.activeTextEditor?.document;
-    for (const fileUri of templates.takeReclassified()) {
+    for (const fileUri of fileUris) {
       if (active && isSupportedDocument(active) && active.uri.toString() === fileUri) {
         cancelPendingScan();
         scanDocument(active, false);
@@ -157,7 +162,17 @@ export function registerCurrentPageScanning(
         results.remove(fileUri);
       }
     }
+  }
+  if (templates) context.subscriptions.push(templates.onDidChange(() => {
+    if (!disposed) refreshStale(templates.takeReclassified());
   }));
+  // Results recorded while the compiler was loading are stale once it settles.
+  void compiler?.load().then(() => {
+    if (disposed) return;
+    const stale = [...awaitingCompiler];
+    awaitingCompiler.clear();
+    refreshStale(stale);
+  });
 
   context.subscriptions.push(command, edits, activeEditor, closedDocuments, {
     dispose() {

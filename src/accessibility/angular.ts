@@ -1,0 +1,522 @@
+import { html, type DefaultTreeAdapterMap, type Token } from "parse5";
+import type * as Ng from "@angular/compiler" with { "resolution-mode": "import" };
+import type { AngularCompiler } from "./angularCompiler";
+
+type Element = DefaultTreeAdapterMap["element"];
+type TextNode = DefaultTreeAdapterMap["textNode"];
+type DocumentFragment = DefaultTreeAdapterMap["documentFragment"];
+type ParentNode = DefaultTreeAdapterMap["parentNode"];
+
+/** Zero-based UTF-16 offsets into the original template; the end is exclusive. */
+export interface OffsetSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface AngularStaticAttribute {
+  readonly name: string;
+  readonly value: string;
+  readonly span: OffsetSpan;
+  readonly valueSpan?: OffsetSpan;
+}
+
+export type AngularBindingKind = "property" | "attribute" | "class" | "style" | "animation" | "two-way";
+
+export interface AngularBinding {
+  /** Target name without its prefix: `[attr.aria-label]` is `aria-label`, `[class.on]` is `on`. */
+  readonly name: string;
+  readonly kind: AngularBindingKind;
+  /** `alt="{{ expr }}"` rather than `[alt]="expr"`. */
+  readonly interpolation: boolean;
+  readonly unit: string | null;
+  readonly expression: string;
+  /** Parsed expression, kept for later static resolution. It is never evaluated. */
+  readonly ast: Ng.AST;
+  readonly span: OffsetSpan;
+  readonly keySpan: OffsetSpan;
+  readonly valueSpan?: OffsetSpan;
+}
+
+export interface AngularEvent {
+  readonly name: string;
+  readonly kind: "regular" | "animation" | "two-way";
+  /** `window`, `document` or `body` for global listeners such as `(window:resize)`. */
+  readonly target: string | null;
+  readonly handler: string;
+  readonly span: OffsetSpan;
+  readonly keySpan: OffsetSpan;
+  readonly handlerSpan: OffsetSpan;
+}
+
+/** A `#ref` reference or a `let-x` / microsyntax template variable. */
+export interface AngularName {
+  readonly name: string;
+  readonly value: string;
+  readonly span: OffsetSpan;
+}
+
+export interface AngularMarkup {
+  /** Every static attribute in source order, including duplicates. */
+  readonly attributes: readonly AngularStaticAttribute[];
+  readonly bindings: readonly AngularBinding[];
+  readonly events: readonly AngularEvent[];
+  readonly references: readonly AngularName[];
+  readonly variables: readonly AngularName[];
+}
+
+/**
+ * How a non-rendered construct affects whether the content inside it renders.
+ * Steps with the same `id` and `kind: "exclusive"` belong to one group, and at
+ * most one of its branches renders. No other relationship implies exclusivity.
+ */
+export interface ControlFlowStep {
+  readonly kind: "exclusive" | "conditional" | "repeated" | "fragment" | "container";
+  readonly construct: "@if" | "@switch" | "@for" | "@defer" | "*ngIf" | "*ngFor" | "structural-directive" |
+    "ng-template" | "ng-container" | "ng-content";
+  /** Start offset of the construct. */
+  readonly id: number;
+  /** Branch index within an exclusive group. */
+  readonly branch?: number;
+  /** For example `@else if`, `@empty`, `*ngSwitchCase` or `ng-template`. */
+  readonly label: string;
+  readonly expression?: string;
+  /** The construct's opening syntax, such as `@if (a) {` or the host element's start tag. */
+  readonly span: OffsetSpan;
+  /** Attributes and bindings on ng-template, ng-container, ng-content or a structural directive. */
+  readonly markup?: AngularMarkup;
+}
+
+export interface AngularElementInfo extends AngularMarkup {
+  readonly controlFlow: readonly ControlFlowStep[];
+}
+
+export interface AngularTextInfo {
+  /** Interpolated text or an ICU expression; its rendered content is unknown. */
+  readonly dynamic: boolean;
+  readonly icu: boolean;
+  readonly expression?: string;
+  readonly controlFlow: readonly ControlFlowStep[];
+}
+
+export interface AngularLetDeclaration {
+  readonly name: string;
+  readonly expression: string;
+  readonly span: OffsetSpan;
+  readonly controlFlow: readonly ControlFlowStep[];
+}
+
+/** An `<ng-content>` slot. Projected content comes from the parent component and is not visible here. */
+export interface AngularProjectionSlot {
+  readonly selector: string;
+  readonly span: OffsetSpan;
+  /** Nearest rendered ancestor, or null at the template root. */
+  readonly parent: Element | null;
+  readonly controlFlow: readonly ControlFlowStep[];
+}
+
+export interface AngularParseIssue {
+  readonly message: string;
+  readonly span: OffsetSpan;
+}
+
+/**
+ * The template as parse5-shaped nodes, so existing detectors can read it.
+ * Only rendered elements (native and custom component hosts) and text become
+ * nodes. ng-container, ng-template, ng-content and control-flow blocks are
+ * recorded as control-flow steps on the nodes they contain. `attrs` holds only
+ * static attributes; bindings and events live in `elementInfo`.
+ */
+export interface AngularTemplate {
+  readonly fragment: DocumentFragment;
+  /** Rendered elements in source order. Each source element appears exactly once. */
+  readonly elements: readonly Element[];
+  readonly elementInfo: WeakMap<Element, AngularElementInfo>;
+  readonly textInfo: WeakMap<TextNode, AngularTextInfo>;
+  readonly letDeclarations: readonly AngularLetDeclaration[];
+  readonly projectionSlots: readonly AngularProjectionSlot[];
+  readonly warnings: readonly AngularParseIssue[];
+}
+
+export type AngularParseResult =
+  | { readonly status: "parsed"; readonly template: AngularTemplate }
+  | { readonly status: "invalid"; readonly errors: readonly AngularParseIssue[] };
+
+/** Zero-based line and UTF-16 character for an offset. `\r\n`, `\r` and `\n` end lines, as in VS Code. */
+export function createLineMap(source: string): (offset: number) => { line: number; character: number } {
+  const starts = [0];
+  for (let index = 0; index < source.length; index++) {
+    const code = source.charCodeAt(index);
+    if (code === 13 && source.charCodeAt(index + 1) === 10) index++;
+    if (code === 13 || code === 10) starts.push(index + 1);
+  }
+  return (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (starts[middle]! <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return { line: low, character: offset - starts[low]! };
+  };
+}
+
+/** Angular writes namespaced names as `:svg:path`. */
+function splitName(name: string): [string | undefined, string] {
+  const match = /^:([^:]+):(.+)$/.exec(name);
+  return match ? [match[1], match[2]!] : [undefined, name];
+}
+
+const attributeName = (name: string) => {
+  const [prefix, local] = splitName(name);
+  return prefix ? `${prefix}:${local}` : local;
+};
+
+const span = (source: Ng.ParseSourceSpan): OffsetSpan => ({ start: source.start.offset, end: source.end.offset });
+// Angular skips leading whitespace in `start`; text keeps its full extent.
+const fullSpan = (source: Ng.ParseSourceSpan): OffsetSpan => ({ start: source.fullStart.offset, end: source.end.offset });
+
+class TemplateAdapter implements Ng.TmplAstVisitor<void> {
+  readonly fragment: DocumentFragment = { nodeName: "#document-fragment", childNodes: [] };
+  readonly elements: Element[] = [];
+  readonly elementInfo = new WeakMap<Element, AngularElementInfo>();
+  readonly textInfo = new WeakMap<TextNode, AngularTextInfo>();
+  readonly letDeclarations: AngularLetDeclaration[] = [];
+  readonly projectionSlots: AngularProjectionSlot[] = [];
+  private parent: ParentNode = this.fragment;
+  private path: ControlFlowStep[] = [];
+  /** Furthest end offset of nodes created in the current element, for implicitly closed elements. */
+  private furthest = 0;
+  private readonly bindingKinds: ReadonlyMap<number, AngularBindingKind>;
+  private readonly eventKinds: ReadonlyMap<number, AngularEvent["kind"]>;
+  private readonly position: ReturnType<typeof createLineMap>;
+
+  constructor(private readonly ng: AngularCompiler, private readonly source: string) {
+    const { BindingType, ParsedEventType } = ng;
+    this.bindingKinds = new Map([
+      [BindingType.Property, "property"], [BindingType.Attribute, "attribute"], [BindingType.Class, "class"],
+      [BindingType.Style, "style"], [BindingType.Animation, "animation"], [BindingType.TwoWay, "two-way"],
+    ]);
+    this.eventKinds = new Map([
+      [ParsedEventType.Regular, "regular"], [ParsedEventType.Animation, "animation"], [ParsedEventType.TwoWay, "two-way"],
+    ]);
+    this.position = createLineMap(source);
+  }
+
+  visitAll(nodes: readonly Ng.TmplAstNode[]): void {
+    for (const node of nodes) node.visit(this);
+  }
+
+  /** parse5 locations are one-based. */
+  private location({ start, end }: OffsetSpan): Token.Location {
+    const from = this.position(start);
+    const to = this.position(end);
+    return {
+      startOffset: start, startLine: from.line + 1, startCol: from.character + 1,
+      endOffset: end, endLine: to.line + 1, endCol: to.character + 1,
+    };
+  }
+
+  private expression(ast: Ng.AST | null | undefined): string | undefined {
+    return ast instanceof this.ng.ASTWithSource ? ast.source ?? undefined : undefined;
+  }
+
+  private markup(
+    attributes: readonly Ng.TmplAstTextAttribute[],
+    inputs: readonly Ng.TmplAstBoundAttribute[],
+    outputs: readonly Ng.TmplAstBoundEvent[],
+    references: readonly Ng.TmplAstReference[] = [],
+    variables: readonly Ng.TmplAstVariable[] = [],
+  ): AngularMarkup {
+    return {
+      attributes: attributes.map((attribute) => ({
+        name: attributeName(attribute.name),
+        value: attribute.value,
+        span: span(attribute.sourceSpan),
+        ...(attribute.valueSpan ? { valueSpan: span(attribute.valueSpan) } : {}),
+      })),
+      bindings: inputs.map((input) => {
+        const ast = input.value instanceof this.ng.ASTWithSource ? input.value.ast : input.value;
+        const kind = this.bindingKinds.get(input.type);
+        if (!kind) throw new Error(`Unexpected Angular binding type ${input.type} on ${input.name}.`);
+        return {
+          name: input.name,
+          kind,
+          interpolation: ast instanceof this.ng.Interpolation,
+          unit: input.unit,
+          expression: this.expression(input.value) ?? "",
+          ast,
+          span: span(input.sourceSpan),
+          keySpan: span(input.keySpan),
+          ...(input.valueSpan ? { valueSpan: span(input.valueSpan) } : {}),
+        };
+      }),
+      events: outputs.map((output) => {
+        const kind = this.eventKinds.get(output.type);
+        if (!kind) throw new Error(`Unexpected Angular event type ${output.type} on ${output.name}.`);
+        return {
+          name: output.name,
+          kind,
+          target: output.target,
+          handler: this.expression(output.handler) ?? "",
+          span: span(output.sourceSpan),
+          keySpan: span(output.keySpan),
+          handlerSpan: span(output.handlerSpan),
+        };
+      }),
+      references: references.map((reference) => ({ name: reference.name, value: reference.value, span: span(reference.sourceSpan) })),
+      variables: variables.map((variable) => ({ name: variable.name, value: variable.value, span: span(variable.sourceSpan) })),
+    };
+  }
+
+  private within(steps: readonly ControlFlowStep[], children: readonly Ng.TmplAstNode[]): void {
+    const saved = this.path;
+    this.path = [...saved, ...steps];
+    try {
+      this.visitAll(children);
+    } finally {
+      this.path = saved;
+    }
+  }
+
+  private append(node: Element | TextNode, end: number): void {
+    node.parentNode = this.parent;
+    this.parent.childNodes.push(node);
+    this.furthest = Math.max(this.furthest, end);
+  }
+
+  visitElement(element: Ng.TmplAstElement): void {
+    if (element.name === "ng-container") {
+      this.within([{
+        kind: "container", construct: "ng-container", id: element.startSourceSpan.start.offset, label: "ng-container",
+        span: span(element.startSourceSpan),
+        markup: this.markup(element.attributes, element.inputs, element.outputs, element.references),
+      }], element.children);
+      return;
+    }
+    const [prefix, local] = splitName(element.name);
+    const namespaceURI = prefix === "svg" ? html.NS.SVG : prefix === "math" ? html.NS.MATHML : html.NS.HTML;
+    // Browsers lowercase HTML element names when Angular creates them; SVG and MathML keep their case.
+    const tagName = namespaceURI === html.NS.HTML ? local.toLowerCase() : local;
+    const attrs: Token.Attribute[] = [];
+    const attributeLocations: Record<string, Token.Location> = {};
+    for (const attribute of element.attributes) {
+      const name = attributeName(attribute.name);
+      // parse5 keeps the first of duplicate attributes; Angular keeps both.
+      if (attrs.some((existing) => existing.name === name)) continue;
+      attrs.push({ name, value: attribute.value });
+      attributeLocations[name] = this.location(span(attribute.sourceSpan));
+    }
+    const startTag = span(element.startSourceSpan);
+    // A self-closing tag reports its start tag as the end span; it has no closing tag.
+    const endTag = element.endSourceSpan && element.endSourceSpan.start.offset !== startTag.start
+      ? span(element.endSourceSpan)
+      : undefined;
+    const node: Element = {
+      nodeName: tagName, tagName, attrs, namespaceURI, parentNode: null, childNodes: [],
+      sourceCodeLocation: {
+        ...this.location(span(element.sourceSpan)),
+        startTag: this.location(startTag),
+        ...(endTag ? { endTag: this.location(endTag) } : {}),
+        attrs: attributeLocations,
+      },
+    };
+    this.append(node, element.sourceSpan.end.offset);
+    this.elements.push(node);
+    this.elementInfo.set(node, {
+      ...this.markup(element.attributes, element.inputs, element.outputs, element.references),
+      controlFlow: this.path,
+    });
+
+    const savedParent = this.parent;
+    const savedFurthest = this.furthest;
+    this.parent = node;
+    this.furthest = 0;
+    try {
+      this.visitAll(element.children);
+    } finally {
+      this.parent = savedParent;
+    }
+    // An implicitly closed element (`<p>one<p>two`) has a span covering only its start tag.
+    const end = Math.max(element.sourceSpan.end.offset, this.furthest);
+    if (end > element.sourceSpan.end.offset) {
+      node.sourceCodeLocation = { ...node.sourceCodeLocation!, ...this.location({ start: startTag.start, end }) };
+    }
+    this.furthest = Math.max(savedFurthest, end);
+  }
+
+  visitTemplate(template: Ng.TmplAstTemplate): void {
+    const opening = span(template.startSourceSpan);
+    if (template.templateAttrs.length === 0) {
+      this.within([{
+        kind: "fragment", construct: "ng-template", id: opening.start, label: "ng-template", span: opening,
+        markup: this.markup(template.attributes, template.inputs, template.outputs, template.references, template.variables),
+      }], template.children);
+      return;
+    }
+    // `*directive` desugars to a Template that shares its host's attribute arrays.
+    // Only the host child is visited, so its attributes are read exactly once.
+    const literal = template.templateAttrs.filter((attribute) => attribute instanceof this.ng.TmplAstTextAttribute);
+    const bound = template.templateAttrs.filter((attribute) => attribute instanceof this.ng.TmplAstBoundAttribute);
+    // Microsyntax names extend the directive name (ngFor, ngForOf), so the shortest is the directive.
+    const key = template.templateAttrs.map((attribute) => attribute.name).sort((a, b) => a.length - b.length)[0]!;
+    const keyBinding = bound.find((attribute) => attribute.name === key);
+    const expression = keyBinding ? this.expression(keyBinding.value) : undefined;
+    const markup = this.markup(literal, bound, [], [], template.variables);
+    const [kind, construct] = key === "ngIf" ? ["conditional", "*ngIf"] as const
+      : key === "ngFor" ? ["repeated", "*ngFor"] as const
+      : ["fragment", "structural-directive"] as const;
+    this.within([{
+      kind, construct, id: opening.start, label: `*${key}`, span: opening, markup,
+      ...(expression !== undefined ? { expression } : {}),
+    }], template.children);
+  }
+
+  visitContent(content: Ng.TmplAstContent): void {
+    const slot = span(content.sourceSpan);
+    this.projectionSlots.push({
+      selector: content.selector, span: slot, controlFlow: this.path,
+      parent: this.parent === this.fragment ? null : this.parent as Element,
+    });
+    // Fallback content renders only when nothing is projected.
+    this.within([{
+      kind: "conditional", construct: "ng-content", id: slot.start, label: "ng-content", span: slot,
+      markup: this.markup(content.attributes, [], []),
+    }], content.children);
+  }
+
+  private text(value: string, extent: OffsetSpan, info: Omit<AngularTextInfo, "controlFlow">): void {
+    const node: TextNode = { nodeName: "#text", value, parentNode: null, sourceCodeLocation: this.location(extent) };
+    this.append(node, extent.end);
+    this.textInfo.set(node, { ...info, controlFlow: this.path });
+  }
+
+  visitText(text: Ng.TmplAstText): void {
+    this.text(text.value, fullSpan(text.sourceSpan), { dynamic: false, icu: false });
+  }
+
+  visitBoundText(text: Ng.TmplAstBoundText): void {
+    const extent = fullSpan(text.sourceSpan);
+    const expression = this.expression(text.value);
+    this.text(this.source.slice(extent.start, extent.end), extent, {
+      dynamic: true, icu: false, ...(expression !== undefined ? { expression } : {}),
+    });
+  }
+
+  visitIcu(icu: Ng.TmplAstIcu): void {
+    const extent = fullSpan(icu.sourceSpan);
+    this.text(this.source.slice(extent.start, extent.end), extent, { dynamic: true, icu: true });
+  }
+
+  private exclusive(
+    construct: "@if" | "@switch" | "@for" | "@defer",
+    block: Ng.TmplAstBlockNode,
+    branches: readonly { node: Ng.TmplAstBlockNode & { children: Ng.TmplAstNode[] }; label: string; expression?: string; extra?: ControlFlowStep }[],
+  ): void {
+    const id = block.sourceSpan.start.offset;
+    branches.forEach(({ node, label, expression, extra }, branch) => {
+      const step: ControlFlowStep = {
+        kind: "exclusive", construct, id, branch, label, span: span(node.startSourceSpan),
+        ...(expression !== undefined ? { expression } : {}),
+      };
+      this.within(extra ? [step, extra] : [step], node.children);
+    });
+  }
+
+  visitIfBlock(block: Ng.TmplAstIfBlock): void {
+    this.exclusive("@if", block, block.branches.map((branch, index) => {
+      const expression = this.expression(branch.expression);
+      return {
+        node: branch,
+        label: index === 0 ? "@if" : branch.expression ? "@else if" : "@else",
+        ...(expression !== undefined ? { expression } : {}),
+      };
+    }));
+  }
+
+  visitSwitchBlock(block: Ng.TmplAstSwitchBlock): void {
+    this.exclusive("@switch", block, block.cases.map((branch) => {
+      const expression = this.expression(branch.expression);
+      return { node: branch, label: branch.expression ? "@case" : "@default", ...(expression !== undefined ? { expression } : {}) };
+    }));
+  }
+
+  visitForLoopBlock(block: Ng.TmplAstForLoopBlock): void {
+    const expression = this.expression(block.expression);
+    const repeated: ControlFlowStep = {
+      kind: "repeated", construct: "@for", id: block.sourceSpan.start.offset, label: "@for",
+      span: span(block.startSourceSpan), ...(expression !== undefined ? { expression } : {}),
+    };
+    this.exclusive("@for", block, [
+      { node: block, label: "@for", ...(expression !== undefined ? { expression } : {}), extra: repeated },
+      ...(block.empty ? [{ node: block.empty, label: "@empty" }] : []),
+    ]);
+  }
+
+  visitDeferredBlock(block: Ng.TmplAstDeferredBlock): void {
+    this.exclusive("@defer", block, [
+      { node: block, label: "@defer" },
+      ...(block.placeholder ? [{ node: block.placeholder, label: "@placeholder" }] : []),
+      ...(block.loading ? [{ node: block.loading, label: "@loading" }] : []),
+      ...(block.error ? [{ node: block.error, label: "@error" }] : []),
+    ]);
+  }
+
+  visitLetDeclaration(declaration: Ng.TmplAstLetDeclaration): void {
+    this.letDeclarations.push({
+      name: declaration.name, expression: this.expression(declaration.value) ?? "",
+      span: span(declaration.sourceSpan), controlFlow: this.path,
+    });
+  }
+
+  // Unknown blocks are reported as parse errors, so they never reach traversal.
+  visitUnknownBlock(): void {}
+
+  // These nodes are read through their owners and never appear in a children list.
+  private unexpected(kind: string): never {
+    throw new Error(`Unexpected Angular template node during traversal: ${kind}.`);
+  }
+  visitVariable(): void { this.unexpected("Variable"); }
+  visitReference(): void { this.unexpected("Reference"); }
+  visitTextAttribute(): void { this.unexpected("TextAttribute"); }
+  visitBoundAttribute(): void { this.unexpected("BoundAttribute"); }
+  visitBoundEvent(): void { this.unexpected("BoundEvent"); }
+  visitDeferredTrigger(): void { this.unexpected("DeferredTrigger"); }
+  visitDeferredBlockPlaceholder(): void { this.unexpected("DeferredBlockPlaceholder"); }
+  visitDeferredBlockError(): void { this.unexpected("DeferredBlockError"); }
+  visitDeferredBlockLoading(): void { this.unexpected("DeferredBlockLoading"); }
+  visitSwitchBlockCase(): void { this.unexpected("SwitchBlockCase"); }
+  visitForLoopBlockEmpty(): void { this.unexpected("ForLoopBlockEmpty"); }
+  visitIfBlockBranch(): void { this.unexpected("IfBlockBranch"); }
+}
+
+/**
+ * Parse an external Angular template with `parseTemplate()`. Parsing reads the
+ * template text only; no application code is compiled or executed.
+ */
+export function parseAngularTemplate(ng: AngularCompiler, source: string, fileUri: string): AngularParseResult {
+  // Whitespace is preserved so every text node keeps its original source span.
+  const parsed = ng.parseTemplate(source, fileUri, { preserveWhitespaces: true });
+  const errors: AngularParseIssue[] = [];
+  const warnings: AngularParseIssue[] = [];
+  for (const error of parsed.errors ?? []) {
+    const issue = { message: error.msg.split(/\r?\n/, 1)[0]!, span: span(error.span) };
+    (error.level === ng.ParseErrorLevel.ERROR ? errors : warnings).push(issue);
+  }
+  if (errors.length > 0) return { status: "invalid", errors };
+
+  const adapter = new TemplateAdapter(ng, source);
+  adapter.visitAll(parsed.nodes);
+  return {
+    status: "parsed",
+    template: {
+      fragment: adapter.fragment,
+      elements: adapter.elements,
+      elementInfo: adapter.elementInfo,
+      textInfo: adapter.textInfo,
+      letDeclarations: adapter.letDeclarations,
+      projectionSlots: adapter.projectionSlots,
+      warnings,
+    },
+  };
+}

@@ -1,5 +1,7 @@
 import { parse, type DefaultTreeAdapterMap } from "parse5";
-import type { AccessibilityIssue, ScanOutcome, CoverageNotice, ScanOptions } from "../types/accessibility";
+import type { AccessibilityIssue, ScanOutcome, CoverageNotice, ScanOptions, TemplateClassification } from "../types/accessibility";
+import { createLineMap, parseAngularTemplate } from "./angular";
+import type { AngularCompilerState } from "./angularCompiler";
 import { readInlineContrast } from "./inlineContrast";
 import { getRule, INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
 import { hasUnsupportedRazorText, prepareRazor } from "./razor";
@@ -554,26 +556,38 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     : { status: "analyzed", issues: findings };
 }
 
-/** Route classified templates away from the HTML parser until their parser exists. */
-function templateOutcome(options: ScanOptions | undefined): ScanOutcome | undefined {
-  const template = options?.template;
-  if (!template || template.kind === "html") return undefined;
-  if (template.kind === "unclassified") return { status: "skipped", issues: [], reason: template.reason };
+/**
+ * Angular templates are parsed with the Angular compiler and never fall back to
+ * the HTML parser. Detectors are not yet adapted, so every outcome is skipped.
+ */
+function angularOutcome(source: string, fileUri: string, template: Extract<TemplateClassification, { kind: "angular" }>,
+  compiler: AngularCompilerState | undefined): ScanOutcome {
   const name = template.source.split("/").at(-1)!;
   const evidence = template.evidence === "templateUrl"
     ? `referenced by templateUrl in ${name}`
     : `*.component.html in a project configured by ${name}`;
-  return {
-    status: "skipped",
-    issues: [],
-    reason: `Angular component template (${evidence}). Angular template scanning is not yet available, so no checks were run.`,
-  };
+  const skip = (detail: string): ScanOutcome =>
+    ({ status: "skipped", issues: [], reason: `Angular component template (${evidence}). ${detail}` });
+  if (!compiler) return skip("The Angular template parser is not initialized, so no checks were run.");
+  if (compiler.status === "loading") return skip("The Angular template parser is still loading, so no checks were run.");
+  if (compiler.status === "unavailable") return skip(`${compiler.reason} No checks were run.`);
+
+  const parsed = parseAngularTemplate(compiler.compiler, source, fileUri);
+  if (parsed.status === "invalid") {
+    const [first, ...others] = parsed.errors;
+    const { line, character } = createLineMap(source)(first!.span.start);
+    const more = others.length ? ` (${others.length} more ${others.length === 1 ? "error" : "errors"})` : "";
+    return skip(`Angular template parse error at line ${line + 1}, column ${character + 1}: ${first!.message}${more}. No checks were run.`);
+  }
+  const count = parsed.template.elements.length;
+  return skip(`Parsed ${count} ${count === 1 ? "element" : "elements"}, but accessibility checks for Angular templates are not yet available, so no checks were run.`);
 }
 
 export function scanAccessibilityOutcome(source: string, fileUri: string, options?: ScanOptions): ScanOutcome {
-  const routed = templateOutcome(options);
-  if (routed) return routed;
+  const template = options?.template;
+  if (template?.kind === "unclassified") return { status: "skipped", issues: [], reason: template.reason };
   try {
+    if (template?.kind === "angular") return angularOutcome(source, fileUri, template, options?.angularCompiler);
     return analyzeSource(source, fileUri);
   } catch (error) {
     return { status: "failed", issues: [], reason: error instanceof Error ? error.message : "Unexpected scanner error." };
