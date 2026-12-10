@@ -176,8 +176,9 @@ into parse5-shaped nodes that the existing detectors read:
 
 - Only rendered elements (native elements and custom component hosts) and
   text become nodes. `attrs` holds static attributes only, with the first of
-  any duplicates, as parse5 does. HTML element names are lowercased; SVG and
-  MathML keep their namespace and case.
+  any duplicates, as parse5 does. HTML element and attribute names in `attrs`
+  are lowercased, as parse5 does; `elementInfo` keeps the source spelling. SVG
+  and MathML keep their namespace and case.
 - Bindings (property, attribute, class, style, animation, two-way and
   interpolation), events, references and template variables are kept in
   `elementInfo` with their expressions, unevaluated expression ASTs and spans.
@@ -209,6 +210,74 @@ Limitations:
   fragment.
 - Angular 17+ requires `@`, `{` and `}` in text to be escaped. Unescaped
   occurrences are parse errors, as they are for Angular's own compiler.
+
+## Angular value resolution
+
+Angular templates are still `skipped`; detectors do not use these helpers
+yet. `src/accessibility/angularValues.ts` is pure: it reads the adapter's
+metadata, never evaluates an expression, and does not load the compiler.
+
+Each binding carries a `value` derived from its expression's AST node types:
+
+- `literal`: a literal primitive (string, number, boolean, `null`,
+  `undefined`), a signed number literal such as `-1`, or an interpolation whose
+  parts are all literals. Interpolation is rendered as Angular renders it, with
+  `null` and `undefined` as empty text.
+- `empty`: a blank expression such as `[alt]=""`. This is different from the
+  literal empty string `[alt]="''"`.
+- `expression`: anything else (property reads, calls, pipes, operators,
+  conditionals, safe navigation). Its value is unknown.
+
+`resolveAngularAttribute(element, info, name)` returns one of three states:
+
+- `missing`, with a span when a source definitely removes the attribute
+- `known`, with the value and the deciding span
+- `unresolved`, with a reason, every deciding span and the expression
+
+Names match case-insensitively on HTML elements and exactly on SVG and MathML.
+
+| Source | Result |
+| --- | --- |
+| Static `alt="x"`, `alt=""`, `alt` | Known (empty is known, not missing) |
+| `[attr.alt]` literal / `null` or `undefined` | Known as `String(value)` / missing |
+| `[alt]` or `[title]` literal string, number or boolean | Known |
+| `[alt]` or `[title]` bound to `null` or `undefined` | Unresolved (`property-literal`) |
+| `[hidden]="true"` / `[hidden]="false"` / other literals | Known (present) / missing / unresolved |
+| `[attr.hidden]="false"` | Known `"false"`; the attribute is present |
+| Other property bindings with a matching name, such as `[aria-label]`, `[ariaLabel]` or `[role]` | Unresolved (`property-binding`) |
+| A property or two-way binding on a custom element (tag contains `-`) | Unresolved (`component-input`) |
+| A blank expression | Unresolved (`empty-expression`) |
+| Any non-literal expression | Unresolved (`expression`); never missing |
+
+Bindings override static attributes. Several bindings, or several static
+duplicates, must agree exactly; otherwise the result is unresolved
+(`conflict`, or the shared reason when all of them are unresolved). Control
+flow does not change values.
+
+`resolveAngularExclusion(element, elementInfo, includePresentationRole)`
+checks `hidden` and `aria-hidden` on the element and its rendered ancestors,
+and `role="none"`/`presentation` on the element only when requested.
+
+- Any definite exclusion means `excluded`.
+- Otherwise, any unresolved value means `unresolved`. Each cause records the
+  element, the attribute and its resolution with spans.
+- Otherwise, the element is `included`.
+
+Unrelated bindings and events never affect the result, and neither does markup
+on `ng-container` or `ng-template`. Razor-only exclusions (`runat`, `asp-*`)
+do not apply. How a detector treats an unresolved exclusion is decided per rule
+in Phase 4.
+
+Value-resolution limitations:
+
+- A directive input on a native element (for example `<img appX [alt]="'x'">`)
+  is resolved as the DOM attribute. Directive host bindings can add attributes
+  that the template does not show.
+- Constant expressions (`'a' + 'b'`), conditionals with literal branches,
+  `??` and `@let` values are not folded; they stay unresolved.
+- A partly literal interpolation such as `aria-label="Edit {{ x }}"` is
+  unresolved even though it cannot be blank.
+- `i18n-*` attributes resolve to the source-language value.
 
 ## Legacy Razor smoke check
 

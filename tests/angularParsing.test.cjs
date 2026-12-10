@@ -65,6 +65,14 @@ test('bindings and events keep their kind, expression, source spans and unevalua
   ]);
   const label = info.bindings[1];
   assert.ok(label.ast instanceof ng.LiteralPrimitive);
+  // Values are derived from AST node types only; a blank expression is not a literal empty string.
+  assert.deepEqual(info.bindings.map(({ value }) => value), [
+    { kind: 'expression' }, { kind: 'literal', value: 'Hi' }, { kind: 'expression' }, { kind: 'expression' },
+    { kind: 'expression' }, { kind: 'expression' }, { kind: 'expression' },
+  ]);
+  const blank = parse('<img [alt]="" [title]="\'\'">');
+  assert.deepEqual(blank.elementInfo.get(blank.elements[0]).bindings.map(({ value }) => value),
+    [{ kind: 'empty' }, { kind: 'literal', value: '' }]);
   assert.equal(source.slice(label.span.start, label.span.end), "[attr.aria-label]=\"'Hi'\"");
   assert.equal(source.slice(label.keySpan.start, label.keySpan.end), 'attr.aria-label');
   assert.equal(source.slice(label.valueSpan.start, label.valueSpan.end), "'Hi'");
@@ -75,6 +83,16 @@ test('bindings and events keep their kind, expression, source spans and unevalua
   ]);
   const click = info.events[1];
   assert.equal(source.slice(click.handlerSpan.start, click.handlerSpan.end), 'go($event)');
+});
+
+test('HTML attribute names are lowercased in parse5 attrs as parse5 does; SVG names and Angular metadata keep their case', () => {
+  const source = '<IMG ALT="x" Alt="y"><svg viewBox="0 0 1 1"></svg>';
+  const parsed = parse(source);
+  const [img, svg] = parsed.elements;
+  assert.deepEqual(img.attrs, [{ name: 'alt', value: 'x' }]);
+  assert.equal(slice(source, img.sourceCodeLocation.attrs.alt), 'ALT="x"');
+  assert.deepEqual(parsed.elementInfo.get(img).attributes.map(({ name }) => name), ['ALT', 'Alt']);
+  assert.deepEqual(svg.attrs, [{ name: 'viewBox', value: '0 0 1 1' }]);
 });
 
 test('text, interpolation and ICU content are text nodes; dynamic content is marked', () => {

@@ -22,6 +22,18 @@ export interface AngularStaticAttribute {
 
 export type AngularBindingKind = "property" | "attribute" | "class" | "style" | "animation" | "two-way";
 
+/**
+ * What the binding expression is, derived from its AST node types only; nothing
+ * is evaluated. `literal` is a literal primitive, a signed number literal, or an
+ * interpolation whose parts are all literals (rendered as Angular renders it).
+ * `empty` is a blank expression such as `[alt]=""`, which is not the literal
+ * `[alt]="''"`. Everything else is an `expression` whose value is unknown.
+ */
+export type AngularBindingValue =
+  | { readonly kind: "literal"; readonly value: string | number | boolean | null | undefined }
+  | { readonly kind: "empty" }
+  | { readonly kind: "expression" };
+
 export interface AngularBinding {
   /** Target name without its prefix: `[attr.aria-label]` is `aria-label`, `[class.on]` is `on`. */
   readonly name: string;
@@ -32,6 +44,7 @@ export interface AngularBinding {
   readonly expression: string;
   /** Parsed expression, kept for later static resolution. It is never evaluated. */
   readonly ast: Ng.AST;
+  readonly value: AngularBindingValue;
   readonly span: OffsetSpan;
   readonly keySpan: OffsetSpan;
   readonly valueSpan?: OffsetSpan;
@@ -221,6 +234,41 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
     return ast instanceof this.ng.ASTWithSource ? ast.source ?? undefined : undefined;
   }
 
+  private literal(ast: Ng.AST): Extract<AngularBindingValue, { kind: "literal" }> | undefined {
+    const { LiteralPrimitive, Unary } = this.ng;
+    if (ast instanceof LiteralPrimitive) {
+      const value: unknown = ast.value;
+      if (value === null || value === undefined || ["string", "number", "boolean"].includes(typeof value)) {
+        return { kind: "literal", value: value as string | number | boolean | null | undefined };
+      }
+      return undefined;
+    }
+    // `-1` parses as a unary operator applied to the literal 1.
+    if (ast instanceof Unary && ast.expr instanceof LiteralPrimitive && typeof ast.expr.value === "number") {
+      if (ast.operator === "-") return { kind: "literal", value: -ast.expr.value };
+      if (ast.operator === "+") return { kind: "literal", value: ast.expr.value };
+    }
+    return undefined;
+  }
+
+  private bindingValue(ast: Ng.AST): AngularBindingValue {
+    if (ast instanceof this.ng.EmptyExpr) return { kind: "empty" };
+    const literal = this.literal(ast);
+    if (literal) return literal;
+    if (ast instanceof this.ng.Interpolation) {
+      const parts = ast.expressions.map((expression) => this.literal(expression));
+      if (parts.every((part) => part !== undefined)) {
+        // Angular renders null and undefined as empty text in interpolation.
+        const value = ast.strings.reduce((text, string, index) => {
+          const part = parts[index - 1]?.value;
+          return text + (index === 0 || part === null || part === undefined ? "" : String(part)) + string;
+        }, "");
+        return { kind: "literal", value };
+      }
+    }
+    return { kind: "expression" };
+  }
+
   private markup(
     attributes: readonly Ng.TmplAstTextAttribute[],
     inputs: readonly Ng.TmplAstBoundAttribute[],
@@ -246,6 +294,7 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
           unit: input.unit,
           expression: this.expression(input.value) ?? "",
           ast,
+          value: this.bindingValue(ast),
           span: span(input.sourceSpan),
           keySpan: span(input.keySpan),
           ...(input.valueSpan ? { valueSpan: span(input.valueSpan) } : {}),
@@ -301,7 +350,8 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
     const attrs: Token.Attribute[] = [];
     const attributeLocations: Record<string, Token.Location> = {};
     for (const attribute of element.attributes) {
-      const name = attributeName(attribute.name);
+      // parse5 lowercases HTML attribute names; Angular keeps the source spelling.
+      const name = namespaceURI === html.NS.HTML ? attributeName(attribute.name).toLowerCase() : attributeName(attribute.name);
       // parse5 keeps the first of duplicate attributes; Angular keeps both.
       if (attrs.some((existing) => existing.name === name)) continue;
       attrs.push({ name, value: attribute.value });
