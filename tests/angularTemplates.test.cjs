@@ -81,6 +81,7 @@ const expected = {
   '/repo/workspace/src/app/app.component.html': 'angular:templateUrl:/repo/workspace/src/app/app.component.ts',
   '/repo/workspace/src/app/approvals/summary-view.html': 'angular:templateUrl:/repo/workspace/src/app/approvals/approval-summary.ts',
   '/repo/workspace/src/app/legacy/archive.component.html': 'angular:convention:/repo/workspace/angular.json',
+  '/repo/workspace/src/app/gallery/gallery.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/projects/admin/src/app/panel.html': 'angular:templateUrl:/repo/workspace/projects/admin/src/app/admin-panel.ts',
   '/repo/workspace/nested/apps/widget/src/widget.component.html': 'angular:convention:/repo/workspace/nested/angular.json',
   '/repo/workspace/src/index.html': 'html',
@@ -322,15 +323,29 @@ test('current-file and repository scanning classify every fixture consistently; 
     const fromRepository = repository.outcomes[position];
     assert.equal(current.status, fromRepository.status, document.uri.toString());
     assert.equal(current.reason, fromRepository.reason, document.uri.toString());
-    assert.equal(current.issues.length, fromRepository.issues.length, document.uri.toString());
+    // Identical findings (IDs, ranges, messages) and notices from both scanning paths.
+    assert.deepEqual(current.issues, fromRepository.issues, document.uri.toString());
+    assert.deepEqual(current.notices, fromRepository.notices, document.uri.toString());
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
-      assert.equal(current.status, 'skipped', path);
-      assert.match(current.reason, /Parsed \d+ elements?, but accessibility checks for Angular templates are not yet available/);
-      assert.deepEqual(host.collection.entries.get(document.uri), [], path);
+      assert.equal(current.status, 'partial', path);
+      assert.match(current.reason, /Static analysis completed for image-text-alternative\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
+      assert.equal(host.collection.entries.get(document.uri).length, current.issues.length, path);
     } else {
       assert.notEqual(current.status, 'skipped', path);
     }
+  }
+  // The gallery fixture has one definite finding and one undecided check.
+  const galleryPosition = documents.findIndex((document) => document.uri.path.endsWith('/gallery.component.html'));
+  const gallery = repository.outcomes[galleryPosition];
+  assert.deepEqual(gallery.issues.map(({ ruleId, range }) => [ruleId, range]),
+    [['image-text-alternative', { startLine: 2, startCharacter: 2, endLine: 2, endCharacter: 23 }]]);
+  assert.deepEqual(gallery.notices.slice(1).map(({ message, range }) => [message, range]), [[
+    'Image Text Alternative not checked: depends on the runtime value of [attr.alt]="emptyText".',
+    { startLine: 6, startCharacter: 4, endLine: 6, endCharacter: 56 },
+  ]]);
+  for (const path of ['/app.component.html', '/archive.component.html', '/summary-view.html', '/panel.html', '/widget.component.html']) {
+    assert.deepEqual(repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith(path))].issues, [], path);
   }
   const razorOutcome = repository.outcomes.at(-1);
   assert.deepEqual(razorOutcome.issues, scanAccessibilityOutcome(razor, 'file:///repo/workspace/Views/contact.cshtml').issues);

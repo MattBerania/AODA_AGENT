@@ -2,8 +2,10 @@ import { parse, type DefaultTreeAdapterMap } from "parse5";
 import type { AccessibilityIssue, ScanOutcome, CoverageNotice, ScanOptions, TemplateClassification } from "../types/accessibility";
 import { createLineMap, parseAngularTemplate } from "./angular";
 import type { AngularCompilerState } from "./angularCompiler";
+import { analyzeAngularTemplate, ANGULAR_RULE_IDS } from "./angularDetectors";
+import { createIssueCollector, IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, NAMING_ATTRIBUTES } from "./detectorCore";
 import { readInlineContrast } from "./inlineContrast";
-import { getRule, INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
+import { INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
 import { hasUnsupportedRazorText, prepareRazor } from "./razor";
 
 type Node = DefaultTreeAdapterMap["node"];
@@ -133,7 +135,7 @@ function isExcluded(node: Element, includePresentationRole = true): boolean {
 
 function hasNamingAttribute(node: Element): boolean {
   return node.attrs.some(({ name, value }) =>
-    ["aria-label", "aria-labelledby", "title"].includes(name) && value.trim() !== "",
+    NAMING_ATTRIBUTES.includes(name) && value.trim() !== "",
   );
 }
 
@@ -323,36 +325,8 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
   const labels = nodes.filter((node) => node.tagName === "label");
   const checkContrast = isHtml && !nodes.some(hasStylesheet);
 
-  const issues: AccessibilityIssue[] = [];
-  const seen = new Set<string>();
-
-  function addIssue(
-    ruleId: string,
-    location: { startOffset: number; endOffset: number; startLine: number; startCol: number; endLine: number; endCol: number },
-    message: string,
-  ) {
-    const rule = getRule(ruleId);
-    if (!rule) throw new Error(`Missing ${ruleId} rule metadata`);
-    const id = JSON.stringify([fileUri, rule.id, location.startOffset, location.endOffset]);
-    if (seen.has(id)) return;
-    seen.add(id);
-    issues.push({
-      id,
-      ruleId: rule.id,
-      title: rule.title,
-      message: message + rule.remediation,
-      fileUri,
-      range: {
-        startLine: location.startLine - 1,
-        startCharacter: location.startCol - 1,
-        endLine: location.endLine - 1,
-        endCharacter: location.endCol - 1,
-      },
-      category: rule.category,
-      severity: rule.severity,
-      wcagCriteria: rule.wcagCriteria,
-    });
-  }
+  const collector = createIssueCollector(fileUri);
+  const addIssue = collector.add;
 
   // 1. Element-level checks
   for (const node of nodes) {
@@ -445,9 +419,9 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
       ruleId = INLINE_TEXT_CONTRAST_RULE_ID;
       ({ location, message } = contrast);
     } else if (node.tagName === "img") {
-      if (node.attrs.some(({ name }) => name === "alt") || hasNamingAttribute(node)) continue;
+      if (!imageLacksTextAlternative(node.attrs.some(({ name }) => name === "alt"), hasNamingAttribute(node))) continue;
       ruleId = "image-text-alternative";
-      message = "Image has no recognized text alternative. ";
+      message = IMAGE_TEXT_ALTERNATIVE_MESSAGE;
     } else if (node.tagName === "button") {
       if (buttonMayHaveName(node, nodes)) continue;
       ruleId = "button-name";
@@ -550,7 +524,7 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     }
   }
 
-  const findings = issues.sort((a, b) => a.range.startLine - b.range.startLine || a.range.startCharacter - b.range.startCharacter);
+  const findings = collector.sorted();
   return notices.length
     ? { status: "partial", issues: findings, notices, reason: notices.map(notice => notice.message).join(" ") }
     : { status: "analyzed", issues: findings };
@@ -558,7 +532,7 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
 
 /**
  * Angular templates are parsed with the Angular compiler and never fall back to
- * the HTML parser. Detectors are not yet adapted, so every outcome is skipped.
+ * the HTML parser. Adapted detectors run on the parsed template.
  */
 function angularOutcome(source: string, fileUri: string, template: Extract<TemplateClassification, { kind: "angular" }>,
   compiler: AngularCompilerState | undefined): ScanOutcome {
@@ -579,8 +553,23 @@ function angularOutcome(source: string, fileUri: string, template: Extract<Templ
     const more = others.length ? ` (${others.length} more ${others.length === 1 ? "error" : "errors"})` : "";
     return skip(`Angular template parse error at line ${line + 1}, column ${character + 1}: ${first!.message}${more}. No checks were run.`);
   }
-  const count = parsed.template.elements.length;
-  return skip(`Parsed ${count} ${count === 1 ? "element" : "elements"}, but accessibility checks for Angular templates are not yet available, so no checks were run.`);
+  const { issues, notices } = analyzeAngularTemplate(source, fileUri, parsed.template);
+  const checks = ANGULAR_RULE_IDS.join(", ");
+  // While Phase 4 adapts detectors incrementally, a completed static analysis
+  // still has incomplete rule coverage, so the outcome is always partial.
+  const coverage: CoverageNotice = {
+    message: `Angular templates are currently checked for ${checks} only. Other checks are not yet available for Angular templates.`,
+    range: { startLine: 0, startCharacter: 0, endLine: 0, endCharacter: 0 },
+  };
+  const undecided = notices.length === 0 ? ""
+    : ` ${notices.length} ${notices.length === 1 ? "check depends" : "checks depend"} on runtime values and ${notices.length === 1 ? "was" : "were"} not decided.`;
+  return {
+    status: "partial",
+    issues,
+    notices: [coverage, ...notices],
+    reason: `Angular component template (${evidence}). Static analysis completed for ${checks}. ` +
+      `Other checks are not yet available for Angular templates, so coverage is incomplete.${undecided}`,
+  };
 }
 
 export function scanAccessibilityOutcome(source: string, fileUri: string, options?: ScanOptions): ScanOutcome {

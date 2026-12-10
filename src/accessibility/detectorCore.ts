@@ -1,0 +1,103 @@
+import type { AccessibilityIssue, SourceRange } from "../types/accessibility";
+import { getRule } from "./rules";
+
+/**
+ * Route-independent detector pieces shared by the HTML/Razor scanner and the
+ * Angular detectors, so both routes produce identical findings for the same
+ * decision.
+ */
+
+/** A parse5-style location: offsets are zero-based; lines and columns are one-based. */
+export interface MarkupLocation {
+  readonly startOffset: number;
+  readonly endOffset: number;
+  readonly startLine: number;
+  readonly startCol: number;
+  readonly endLine: number;
+  readonly endCol: number;
+}
+
+/** Convert a parse5-style location to the zero-based, end-exclusive editor range. */
+export function toSourceRange(location: MarkupLocation): SourceRange {
+  return {
+    startLine: location.startLine - 1,
+    startCharacter: location.startCol - 1,
+    endLine: location.endLine - 1,
+    endCharacter: location.endCol - 1,
+  };
+}
+
+/** Builds findings with stable occurrence IDs, ignoring repeated reports of the same occurrence. */
+export function createIssueCollector(fileUri: string) {
+  const issues: AccessibilityIssue[] = [];
+  const seen = new Set<string>();
+  return {
+    add(ruleId: string, location: MarkupLocation, message: string): void {
+      const rule = getRule(ruleId);
+      if (!rule) throw new Error(`Missing ${ruleId} rule metadata`);
+      const id = JSON.stringify([fileUri, rule.id, location.startOffset, location.endOffset]);
+      if (seen.has(id)) return;
+      seen.add(id);
+      issues.push({
+        id,
+        ruleId: rule.id,
+        title: rule.title,
+        message: message + rule.remediation,
+        fileUri,
+        range: toSourceRange(location),
+        category: rule.category,
+        severity: rule.severity,
+        wcagCriteria: rule.wcagCriteria,
+      });
+    },
+    /** Findings in source order. */
+    sorted(): AccessibilityIssue[] {
+      return issues.sort((a, b) => a.range.startLine - b.range.startLine || a.range.startCharacter - b.range.startCharacter);
+    },
+  };
+}
+
+/**
+ * A three-valued (Kleene) verdict. `"unknown"` means static analysis cannot
+ * decide; it is never reported as a finding or as compliance. With only
+ * booleans as input, the operators below return ordinary booleans.
+ */
+export type Tri = boolean | "unknown";
+
+export function not(value: boolean): boolean;
+export function not(value: Tri): Tri;
+export function not(value: Tri): Tri {
+  return value === "unknown" ? value : !value;
+}
+
+/** False if any value is false; otherwise unknown if any value is unknown. */
+export function and(...values: boolean[]): boolean;
+export function and(...values: Tri[]): Tri;
+export function and(...values: Tri[]): Tri {
+  if (values.includes(false)) return false;
+  return values.includes("unknown") ? "unknown" : true;
+}
+
+/** True if any value is true; otherwise unknown if any value is unknown. */
+export function or(...values: boolean[]): boolean;
+export function or(...values: Tri[]): Tri;
+export function or(...values: Tri[]): Tri {
+  if (values.includes(true)) return true;
+  return values.includes("unknown") ? "unknown" : false;
+}
+
+/** Attributes that can supply an accessible name when they have a non-blank value. */
+export const NAMING_ATTRIBUTES: readonly string[] = ["aria-label", "aria-labelledby", "title"];
+
+export const IMAGE_TEXT_ALTERNATIVE_MESSAGE = "Image has no recognized text alternative. ";
+
+/**
+ * image-text-alternative: an included image is reported when it has no `alt`
+ * attribute (any value, including empty) and no non-blank naming attribute.
+ * Exclusion is applied by each route before this check.
+ */
+export function imageLacksTextAlternative(altPresent: boolean, named: boolean): boolean;
+export function imageLacksTextAlternative(altPresent: Tri, named: Tri): Tri;
+export function imageLacksTextAlternative(altPresent: Tri, named: Tri): Tri {
+  return and(not(altPresent), not(named));
+}

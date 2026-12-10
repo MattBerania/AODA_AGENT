@@ -1,7 +1,7 @@
 # OPS AODA Agent: Angular Implementation Progress
 
-**Status:** Phase 0 complete (2026-12-09). Phase 1 implemented and verified (2026-12-09); awaiting Matthew's review. Phase 2 implemented (2026-12-09); automated checks pass, and Matthew confirmed compiler loading and parsing in the Extension Development Host. Phase 3 implemented (2026-12-09); awaiting review.  
-**Current phase:** Phase 3 — Dynamic value handling (Ready for review)  
+**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: step 4.1 (`image-text-alternative` vertical slice) implemented (2026-12-09) and awaiting review.  
+**Current phase:** Phase 4 — Existing detector compatibility (step 4.1 Ready for review)  
 **Owner:** Matthew  
 **Target:** eApprovals (Angular 18)  
 **Initial milestone:** Thursday, December 10, 2026
@@ -13,14 +13,14 @@ Read alongside [`implementation-plan.md`](implementation-plan.md) and the reposi
 | Phase | Name | Status | Evidence / notes |
 | --- | --- | --- | --- |
 | 0 | Repository analysis | Complete | Baseline, inventory and design reviewed. Architecture and final decisions approved by Matthew on 2026-12-09 (Section 2). |
-| 1 | Angular template identification | Ready for review | Implemented 2026-12-09. `npm run typecheck` exits 0. `npm test` passes 410 of 410 tests (394 existing + 16 new). Manual Extension Development Host check not performed. See the log entry. |
-| 2 | Angular parsing | Ready for review | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew). `npm run typecheck` exits 0. `npm test` passes 423 of 423 (410 existing, of which 3 expectations changed intentionally, + 13 new). **Extension Development Host:** Matthew confirmed (2026-12-09) that the compiler loads and `archive.component.html` parsed two elements. The other Section 8 manual steps are not recorded as performed. See the log entries. |
-| 3 | Dynamic value handling | Ready for review | Implemented 2026-12-09 (decisions D1–D9 approved). `npm run typecheck` exits 0. `npm test` passes 435 of 435 (423 existing + 12 new). No extension-visible change, so no Extension Development Host check was needed. See the log entry. |
-| 4 | Existing detector compatibility | Not started | Pending detector inventory and value handling |
-| 5 | Scanner integration | Not started | Pending compatible detector implementation |
+| 1 | Angular template identification | Implemented | Implemented 2026-12-09; accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 410 of 410 at the time (394 existing + 16 new). **Outstanding verification:** no dedicated Phase 1 Extension Development Host check is recorded. See the log entry. |
+| 2 | Angular parsing | Implemented | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 423 of 423 at the time. **Extension Development Host:** Matthew confirmed (2026-12-09) that the compiler loads and `archive.component.html` parsed two elements. **Outstanding verification:** the other Section 8 manual steps, the minimum VS Code 1.95 host and VSIX packaging. See the log entries. |
+| 3 | Dynamic value handling | Implemented | Implemented 2026-12-09 (decisions D1–D9 approved); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 435 of 435 at the time. No extension-visible change, so no Extension Development Host check was needed. See the log entry. |
+| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E10 approved 2026-12-09 (E8 and silent dynamic-ID handling to be revisited before 4.2 and 4.6). Step 4.1 (`image-text-alternative`) Ready for review: `npm run typecheck` exits 0; `npm test` passes 443 of 443 (435 existing, of which 4 expectations changed intentionally, + 8 new). **Outstanding:** Extension Development Host check (Section 8). See the log entry. |
+| 5 | Scanner integration | Not started | The image finding already reaches current-page, repository and automatic rescans through the existing paths (decision E1). The remaining Phase 5 scope is not started. |
 | 6 | Testing and validation | Not started | Incremental tests required in all earlier phases |
 
-Allowed status values: Not started, In progress, Blocked, Ready for review, Complete. Mark Complete only after acceptance criteria and developer review are satisfied. Verify the repository before changing status; this initial table does not establish whether Angular work already exists in another session or branch.
+Allowed status values: Not started, In progress, Blocked, Ready for review, Implemented, Complete. **Implemented** means the phase is implemented and accepted by Matthew, but the listed outstanding verification remains open. Mark Complete only after acceptance criteria, outstanding verification and developer review are satisfied. Verify the repository before changing status.
 
 ## 2. Confirmed decisions
 
@@ -53,6 +53,17 @@ Allowed status values: Not started, In progress, Blocked, Ready for review, Comp
 | HTML attribute name case (D7) | **Approved 2026-12-09:** lowercased in the adapter's parse5 `attrs`, as parse5 does |
 | Unresolved exclusion for the image slice (D8) | **Approved 2026-12-09:** strict (no finding; a coverage notice later). The helper itself only reports `unresolved`; per-rule policy is reviewed in Phase 4. |
 | Property bindings on custom elements (D9) | **Approved 2026-12-09:** unresolved (probably component inputs) |
+| Phase 4/5 boundary (E1) | **Approved 2026-12-09:** the `image-text-alternative` slice is Phase 4.1. Enabling it in `angularOutcome()` makes findings reach current-page, repository and automatic rescans through the existing paths; no scanning, result or extension module changes. The rest of Phase 5 is deferred. |
+| Outcome during incremental adaptation (E2) | **Approved 2026-12-09:** every parsed Angular template is `partial`, with a file-level notice listing the available checks, until all detectors have a status (step 4.8). Completed static analysis is not reported as full coverage. |
+| Notice policy (E3) | **Approved 2026-12-09:** three-valued verdicts; one located notice per (rule, element) only when an unresolved value can change the verdict, at the element's start tag. **Revisit before 4.6:** whether dynamic IDs are skipped silently in `duplicate-id`. |
+| Presence semantics (E4) | **Approved 2026-12-09:** a property binding to a string-reflected attribute (`[alt]="x"`, `alt="{{ x }}"`) makes the attribute present; `[attr.alt]=expr` and a blank `[alt]` are unknown. D3 (the value stays unresolved) is unchanged. |
+| Rule-specific exclusion (E5) | **Approved 2026-12-09:** per-rule `hidden` / `aria-hidden` / presentation-role policy on Angular; HTML keeps its global `isExcluded()`; differences are documented. The image rule matches HTML. |
+| Reuse approach (E6) | **Approved 2026-12-09:** shared `detectorCore.ts` plus an Angular runner; the HTML loop is unchanged apart from extracting shared pieces. Supersedes Section 5 item 6 ("extract the detector loop"). |
+| Additional property semantics (E7) | **Approved 2026-12-09** for later steps: `tabindex`/`tabIndex`, `id`, `for`↔`htmlFor`, `href`, `type`, `disabled`, `kind`, `routerLink`. Not needed for 4.1. |
+| Probable-directive heuristic (E8) | **Not approved; revisit before 4.2.** Uppercase attribute names alone are not reliable evidence of directive behaviour. |
+| Document-level rules on component templates (E9) | **Approved 2026-12-09:** `document-language`, `document-title`, `landmark-main` and `meta-viewport-zoom` are not applicable and not run (to be recorded at 4.8) |
+| Review cadence (E10) | **Approved 2026-12-09:** stop for review after 4.1, 4.3, 4.6 and 4.8 |
+| Phase status recording (E11) | **Approved 2026-12-09 with refinement:** Phases 1–3 are recorded as Implemented, with outstanding verification retained (Section 1) |
 | Fixtures | **Final 2026-12-09:** synthetic Angular 18 fixtures until authorized eApprovals templates are available |
 | Scanning mode | Unrendered static analysis |
 | HTML/Razor | Preserve existing support; further development paused |
@@ -91,7 +102,7 @@ Shared parser coupling for all rules: detectors read parse5 `Element` fields (`t
 
 | Detector ID | WCAG | Current approach | Angular adaptation needed | Static limitations | Phase 0 classification | Angular status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `image-text-alternative` | 1.1.1 | `img` without `alt` or a naming attribute | Resolve `alt` from text attributes, `[alt]`, `[attr.alt]` and interpolation. Resolve naming attributes from `[attr.aria-*]`. `[attr.alt]="null"` means the attribute is missing. | A dynamic `alt` cannot be validated | Requires adaptation (attribute resolution only) | Not assessed |
+| `image-text-alternative` | 1.1.1 | `img` without `alt` or a naming attribute | Resolve `alt` from text attributes, `[alt]`, `[attr.alt]` and interpolation. Resolve naming attributes from `[attr.aria-*]`. `[attr.alt]="null"` means the attribute is missing. | A dynamic `alt` cannot be validated | Requires adaptation (attribute resolution only) | **Supported (Phase 4.1, 2026-12-09).** Shared verdict with HTML; `alt` by presence (E4), naming by resolved value; exclusion policy equals HTML's except the Razor-only `runat`/`asp-*`. Undecided verdicts produce notices. Tests: `tests/angularDetectors.test.cjs` (findings, no-finding, notice, control-flow, location and static-parity cases). Limitations: directive inputs capturing `[alt]`, child-component images, presence is not quality. |
 | `button-name` | 4.1.2 | Naming attribute, label association, or content (`mayHaveNameFromContent`) | Count `{{ }}` text, `[textContent]`/`[innerHTML]` and ICU content as possible content. Treat bound naming attributes as possible names. Flatten control-flow and `ng-container` children. | Content inside components or projected content is unknown | Requires adaptation | Not assessed |
 | `link-name` | 2.4.4, 4.1.2 | `a[href]` with no possible name | Treat `routerLink`, `[routerLink]`, `[href]` and `[attr.href]` as a link destination. Content handling is the same as `button-name`. | Router directives are inferred by name only | Requires adaptation | Not assessed |
 | `iframe-name` | 4.1.2 | Nonblank `title` or ARIA naming attribute | Resolve `[title]`, `[attr.title]` and `[attr.aria-*]`. A dynamic `aria-hidden` makes the result uncertain. | — | Requires adaptation (attribute resolution only) | Not assessed |
@@ -118,7 +129,9 @@ Summary of the 18 detectors (corrected 2026-12-09):
 
 The original Phase 0 summary ("4 / 12 / 1 = 17") miscounted the matrix rows.
 
-Phase 3 (2026-12-09): value resolution for the `image-text-alternative` attributes (`alt`, `aria-label`, `aria-labelledby`, `title`, and the exclusion attributes `hidden`, `aria-hidden`, `role`) is available through `resolveAngularAttribute()` and `resolveAngularExclusion()`. No detector uses it yet, so every Angular status above remains **Not assessed**.
+Phase 3 (2026-12-09): value resolution for the `image-text-alternative` attributes (`alt`, `aria-label`, `aria-labelledby`, `title`, and the exclusion attributes `hidden`, `aria-hidden`, `role`) is available through `resolveAngularAttribute()` and `resolveAngularExclusion()`.
+
+Phase 4.1 (2026-12-09): `image-text-alternative` is Supported on the Angular route. Every other detector is not run on Angular templates yet (Angular status **Not assessed**), and parsed Angular templates are `partial` with a notice listing the available checks (E2). Planned statuses for the remaining detectors are in the Phase 4 plan and are not claimed until each step is implemented and tested.
 
 Duplicate IDs and heading-order follow the control-flow rules in plan Section 5.1. Report only what holds in every rendering in which the related elements appear. Exclusive branches are not compared. Independent, repeated and fragment-separated pairs are unknown.
 
@@ -143,7 +156,7 @@ Phase 0 baseline (2026-12-09): `npm run typecheck` passed with exit 0. `npm test
 3. **Parsing:** A new module, `src/accessibility/angular.ts`, calls `parseTemplate()` without executing any code. Angular parse errors produce an explicit `skipped` outcome with a reason. Angular-classified files never fall back to parse5.
 4. **Adapter:** The module converts the Angular AST into the parse5-shaped fields the detectors already read. It keeps Angular metadata (binding kind, expression, event bindings, references and control-flow path per plan Section 5.1) and computes line and UTF-16 column values from Angular source offsets against the original text.
 5. **Values (revised):** The adapter records attribute sources (static, property, attribute and interpolation bindings) with their spans. Detectors resolve only the attributes they depend on (plan Section 5). This replaces the Phase 0 idea of mapping Angular dynamic values into the existing `value.includes("@")` checks. Those checks treat *any* dynamic ancestor or descendant attribute as uncertain, which would let `[formGroup]` or `[class.x]` suppress unrelated definite violations. Razor keeps its existing checks unchanged.
-6. **Detectors:** The detector loop is extracted from `analyzeSource()` so that both routes share it. `image-text-alternative` is delivered end to end first (plan Section 7), followed by the per-rule adaptations from Section 4.
+6. **Detectors:** ~~The detector loop is extracted from `analyzeSource()` so that both routes share it.~~ *Superseded by E6 (2026-12-09):* shared pieces move to `detectorCore.ts` and an Angular runner applies them; the HTML loop stays. `image-text-alternative` is delivered end to end first (plan Section 7), followed by the per-rule adaptations from Section 4.
 
 ### Known limitations
 
@@ -171,16 +184,18 @@ Approved items are recorded in Section 2. The following remain open:
 | CRLF / UTF-16 span fidelity of Angular source spans | **Verified 2026-12-09 (Phase 2):** Angular offsets index the original string (CRLF is not normalized in offsets). Ranges are recomputed from offsets; tests cover LF/CRLF, surrogate pairs and multiline tags. |
 | Extension host ESM loading | **Partially verified 2026-12-09:** Matthew confirmed in the Extension Development Host that the compiler loads and `archive.component.html` parsed two elements. The other Section 8 steps (`help.html`, repository scan) and the minimum VS Code 1.95 host are not recorded as checked. Earlier, the automated `--extensionTestsPath` run could not start because VS Code 1.149.0 was mid-update. |
 | eApprovals access and representative fixtures | Not available in this workspace; use synthetic fixtures until authorized samples are provided |
-| Bradley coordination | Not required for Phases 1–4. `fixProposals.ts`/`agentUI.ts` depend only on `ruleId` and ranges, and the rule IDs are unchanged. Angular-specific fix safety (for example, proposing `alt` when `[alt]` exists) should be raised before Phase 5. |
+| Bradley coordination | Not required for the scanner changes: `fixProposals.ts`/`agentUI.ts` depend only on `ruleId`, ranges and the snapshot shape, all unchanged. **To raise with Bradley (Phase 4.1):** (1) `fixProposals.ts` line 178 verifies a fix only when the rescan is `analyzed`; Angular outcomes are `partial` throughout Phase 4, so Angular fixes report "applied", never "verified". (2) A proposed static `alt` does not take effect when a binding such as `[attr.alt]="null"` overrides it; the rescan keeps the finding. (3) Angular notices are in the snapshot (`notices`), and the sidebar shows only `reason`. No change to Bradley's files was made. |
+| Probable-directive evidence (E8) | Open. Revisit before 4.2 (`clickable-non-interactive`). Uppercase attribute names alone are not reliable evidence. |
+| Dynamic IDs in `duplicate-id` (E3 exception) | Open. Revisit before 4.6. |
 
 ## 6. Milestone progress
 
 ### Minimum target
 
 - [x] Repository analysis completed and integration approach approved. *(Phase 0 approved and completed 2026-12-09.)*
-- [ ] Compiler integration and Angular template routing verified. *(Template routing verified by automated tests 2026-12-09. Compiler integration verified with the real package in automated tests, and Matthew confirmed loading and parsing in the Extension Development Host 2026-12-09. Awaiting Phase 1/2 review.)*
-- [ ] AST traversal and missing/known/unresolved value handling established. *(AST traversal and the adapter are complete (Phase 2). Value handling for the image-slice attributes is implemented (Phase 3), awaiting review.)*
-- [ ] At least one existing detector works end to end on an Angular template with accurate source location.
+- [x] Compiler integration and Angular template routing verified. *(Template routing verified by automated tests 2026-12-09. Compiler integration verified with the real package in automated tests, and Matthew confirmed loading and parsing in the Extension Development Host 2026-12-09. Phases 1–2 accepted 2026-12-09; minimum VS Code host and VSIX packaging remain unverified.)*
+- [x] AST traversal and missing/known/unresolved value handling established. *(Adapter complete (Phase 2). Value handling for the image-slice attributes (Phase 3) accepted 2026-12-09; presence resolution added in Phase 4.1. Other attributes follow in later Phase 4 steps.)*
+- [ ] At least one existing detector works end to end on an Angular template with accurate source location. *(`image-text-alternative`: verified in automated tests through the scanner, current-page refresh and repository scanning with exact ranges (Phase 4.1, 2026-12-09). Extension Development Host confirmation pending; see Section 8.)*
 
 ### Stretch target
 
@@ -395,6 +410,66 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 - **Developer review:** Pending
 - **Next action:** Matthew reviews Phase 3. Phase 4 (and the Phase 5 slice) must not start without approval.
 
+### 2026-12-09 — Phase 4.1: `image-text-alternative` vertical slice
+
+- **Status:** Ready for review. Phase 4 overall: In progress.
+- **Branch / commit:** `Angular_Integration` @ `553c05a` (Phase 3, committed by Matthew). Phase 4.1 changes are uncommitted on top of it.
+- **Decisions applied:** E1–E7 and E9–E10 approved. E8 is not approved (revisit before 4.2). Silent dynamic-ID handling is to be revisited before 4.6. E11 is applied with the refinement in Section 1.
+- **Summary:**
+  - Parsed Angular templates now run the `image-text-alternative` detector.
+  - Verdicts are three-valued: a definite violation is a finding identical to the HTML route's. An undecided verdict is one located coverage notice, and only when the unresolved value could change the verdict.
+  - Every parsed Angular template is `partial` with a file-level notice listing the available checks (E2), so a completed static analysis is never presented as full coverage.
+  - The finding reaches current-page, repository and automatic rescans through the existing paths (E1). No scanning, result, extension or Bradley files changed.
+- **Files changed and why:**
+  - `src/accessibility/detectorCore.ts` (new): shared, route-independent pieces:
+    - `createIssueCollector()`, moved from `analyzeSource()` with identical IDs, ranges, de-duplication and sorting
+    - `toSourceRange()`
+    - `Tri` with `and`/`or`/`not` (boolean overloads, so HTML results stay boolean)
+    - `NAMING_ATTRIBUTES`, `IMAGE_TEXT_ALTERNATIVE_MESSAGE` and `imageLacksTextAlternative()`
+  - `src/accessibility/scanner.ts`:
+    - The HTML loop uses the extracted collector, naming list, image verdict and message, with no behaviour change.
+    - `angularOutcome()` runs `analyzeAngularTemplate()` and returns `partial` with the coverage notice and a summary reason.
+  - `src/accessibility/angularValues.ts`:
+    - `resolveAngularPresence()` (E4).
+    - Source matching is factored into `sources()`, shared with `resolveAngularAttribute()` (unchanged results).
+  - `src/accessibility/angularDetectors.ts` (new):
+    - Three-valued facts that carry their causes.
+    - The image verdict (HTML-equivalent exclusion policy).
+    - `evaluateAngularTemplate()` returns internal decision records (rule, element, verdict, causes) so Phase 5 can present undecided checks without a contract change.
+    - `analyzeAngularTemplate()` maps the records to findings and notices.
+  - `tests/angularDetectors.test.cjs` (new, 8 tests); `tests/angularParsing.test.cjs` (3 expectations updated intentionally: parsed templates are `partial` and run only adapted rules); `tests/angularTemplates.test.cjs` (the consistency test now compares full findings and notices between current-page and repository scanning).
+  - `tests/fixtures/angular/workspace/src/app/gallery/gallery.component.html` (new synthetic fixture: one definite finding, one undecided check) and its README row.
+  - `package.json` (test script), `AGENTS.md` (test list), `docs/scanner-reference.md` ("Angular detectors", presence semantics, routing/parsing outcome text).
+- **Tests / commands / actual results:**
+  - `npm run typecheck` exited 0.
+  - `npm test` passed 443 of 443 with exit 0 (435 existing, of which 4 tests' expectations changed intentionally, + 8 new).
+  - No expectation in `tests/scanner.test.cjs` or `tests/inlineContrast.test.cjs` changed.
+- **Acceptance criteria (Phase 4.1):**
+  - Met, each with tests:
+    - Definite missing alternatives are reported with HTML-identical issues (ID, range, message, metadata).
+    - Every presence and exclusion case is covered: findings, no-finding cases and one-notice cases.
+    - Unknown values produce no finding.
+    - Unrelated dynamics (`[formGroup]`, `[class.x]`, `[ngClass]`, events, style bindings) never suppress a finding.
+    - Definite exclusion beats an unresolved value.
+    - Images are checked once per source element in every branch, loop and fragment.
+    - Locations are exact with CRLF, surrogate pairs and multi-line start tags.
+    - A 23-snippet static corpus gives identical image findings on both routes; the documented difference is Razor-only `runat`/`asp-*`.
+    - Outcomes are `partial` with the coverage notice; parse errors and an unavailable compiler stay `skipped`.
+    - Current-page and repository scanning produce identical Angular findings and notices; diagnostics match the findings.
+  - **Remaining:** the Extension Development Host check (Section 8).
+- **Deviations from the approved plan:**
+  - E8 is not implemented (not approved).
+  - Notices cite every span of a conflicting source ("… and 1 more").
+  - The planned exclusion-policy table is deferred to 4.2, where the first rule with a different policy is adapted; 4.1 uses the HTML-equivalent policy directly.
+  - One synthetic fixture was added to make the consistency test meaningful.
+- **Limitations:**
+  - Angular fixes report "applied", not "verified", while outcomes are `partial`, and a static `alt` proposal can be overridden by a binding. Both are recorded for Bradley in Section 5.
+  - Notices are not shown in Problems; the sidebar shows the `reason`.
+  - Directive inputs capturing `[alt]` and images rendered by child components are invisible.
+  - Presence is not quality.
+- **Developer review:** Pending
+- **Next action:** Matthew reviews 4.1 and runs the Section 8 manual check. Step 4.2 must not start until E8 is revisited and approved.
+
 ### Entry template (copy for future sessions)
 
 <!--
@@ -414,10 +489,26 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ## 8. Next session
 
-Phase 3 is implemented and ready for review. Phases 1 and 2 also await Matthew's formal review.
+Phase 4.1 is implemented and ready for review. Phases 1–3 are implemented, with outstanding verification listed in Section 1.
 
-1. Review `src/accessibility/angularValues.ts`, the `bindingValue()` and `literal()` methods in `src/accessibility/angular.ts`, and `tests/angularValues.test.cjs`.
-2. Optional manual Phase 2 checks that are not yet recorded. In the Extension Development Host, open the `tests/fixtures/angular/workspace` folder:
-   - Scan `src/assets/help.html`. Expect an analyzed result with an `image-text-alternative` finding (the documented HTML-route limitation).
-   - Run **OPS AODA: Scan Repository**. Expect no "still loading" reasons and no failures.
-3. Phase 4 (detector compatibility) and the Phase 5 `image-text-alternative` slice must not start until Matthew approves Phase 3. They will apply the D8 strict policy and decide per rule how unresolved exclusions are treated.
+1. Review:
+   - `src/accessibility/detectorCore.ts`
+   - `imageVerdict()` and `analyzeAngularTemplate()` in `src/accessibility/angularDetectors.ts`
+   - `resolveAngularPresence()` in `src/accessibility/angularValues.ts`
+   - `angularOutcome()` in `src/accessibility/scanner.ts`
+   - `tests/angularDetectors.test.cjs`
+2. **Manual Phase 4.1 check (Extension Development Host).** Press F5 with **Run OPS AODA Agent**; it opens the `tests` folder, which contains `fixtures/angular/workspace`. Wait for the compiler to load.
+   - Open `fixtures/angular/workspace/src/app/gallery/gallery.component.html` and run **OPS AODA: Scan Current Page**.
+     - Expect a "partial scan. 1 findings" message whose reason says static analysis completed for `image-text-alternative` and "1 check depends on runtime values and was not decided".
+     - Expect one Problems entry, **Image Text Alternative**, underlining `<img [src]="heroUrl">` on line 3.
+     - Expect no Problems entry for the `@for` image (`[alt]` bound) or the `@empty` image (undecided, `[attr.alt]="emptyText"`).
+   - Edit line 3 to `<img [src]="heroUrl" alt="Hero">`. Expect the finding to disappear after the automatic rescan. Undo the edit.
+   - Open `archive.component.html`. Expect `partial` with no findings (`[alt]="'Archive'"`).
+   - Open `src/assets/help.html`. Expect `analyzed` with an `image-text-alternative` finding: the HTML route, the documented limitation.
+   - Run **OPS AODA: Scan Repository**.
+     - Expect Angular templates counted as partial, "Coverage is incomplete", the gallery finding in Problems, and no failures.
+     - CSHTML findings are unchanged (`legacy/contact.cshtml`: 4).
+   - Optional: open the AODAgent sidebar on the gallery template. Expect the "Partial scan." notice and the finding. Fix verification will say "applied", not "verified" (the expected limitation).
+   - Record the results in Section 1 and the 4.1 log entry.
+3. Before step 4.2: revisit E8 (directive evidence) and approve a replacement policy, or report the risk and accept it. Before step 4.6: revisit silent handling of dynamic IDs.
+4. Raise the Section 5 Bradley coordination items before Phase 5.

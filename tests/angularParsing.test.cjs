@@ -247,13 +247,15 @@ test('malformed templates return explicit skipped outcomes with the first error 
   }
 });
 
-test('a parsed template is skipped, never analyzed as clean, and never falls back to HTML parsing', () => {
-  const source = '<img src="x.png">';
-  assert.equal(scanAccessibilityOutcome(source, fileUri).issues[0].ruleId, 'image-text-alternative');
-  assert.deepEqual(scanAccessibilityOutcome(source, fileUri, { template, angularCompiler: ready }), {
-    status: 'skipped', issues: [],
-    reason: 'Angular component template (referenced by templateUrl in demo.component.ts). Parsed 1 element, but accessibility checks for Angular templates are not yet available, so no checks were run.',
-  });
+test('a parsed template is analyzed by the Angular detectors, stays partial, and never falls back to HTML parsing', () => {
+  const source = '<img src="x.png"><button></button>';
+  assert.deepEqual(scanAccessibilityOutcome(source, fileUri).issues.map((issue) => issue.ruleId), ['image-text-alternative', 'button-name']);
+  const outcome = scanAccessibilityOutcome(source, fileUri, { template, angularCompiler: ready });
+  assert.equal(outcome.status, 'partial');
+  // Only adapted rules run; button-name is not yet available for Angular templates.
+  assert.deepEqual(outcome.issues.map((issue) => issue.ruleId), ['image-text-alternative']);
+  assert.equal(outcome.reason, 'Angular component template (referenced by templateUrl in demo.component.ts). Static analysis completed for ' +
+    'image-text-alternative. Other checks are not yet available for Angular templates, so coverage is incomplete.');
 });
 
 test('compiler loading, unavailability and internal errors produce explicit outcomes', async () => {
@@ -316,8 +318,9 @@ test('the repository command waits for the compiler so templates are not skipped
   assert.equal(discovered, false);
   release(ng);
   const result = await running;
-  assert.equal(result.outcomes[0].status, 'skipped');
-  assert.match(result.outcomes[0].reason, /Parsed 1 element, but accessibility checks/);
+  assert.equal(result.outcomes[0].status, 'partial');
+  assert.match(result.outcomes[0].reason, /Static analysis completed for image-text-alternative/);
+  assert.deepEqual(result.outcomes[0].issues.map((issue) => issue.ruleId), ['image-text-alternative']);
   assert.deepEqual(messages.error, []);
 });
 
@@ -339,7 +342,8 @@ test('current-page results recorded while the compiler loads are refreshed once 
   await compiler.load();
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.match(host.integration.getLatestScan().reason, /Parsed 1 element, but accessibility checks/);
+  assert.equal(host.integration.getLatestScan().status, 'partial');
+  assert.match(host.integration.getLatestScan().reason, /Static analysis completed for image-text-alternative/);
   assert.equal(host.integration.getLatestScan().fileUri, fileUri);
   assert.equal(host.results.getSnapshot(other.uri.toString()), undefined);
   assert.deepEqual(host.messages.error, []);

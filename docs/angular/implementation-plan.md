@@ -1,6 +1,6 @@
 # OPS AODA Agent: Angular Implementation Plan
 
-**Status:** Approved direction; Phases 0–3 implemented (Phase 0 complete; Phases 1–3 awaiting review, 2026-12-09)  
+**Status:** Approved direction; Phase 0 complete; Phases 1–3 implemented and accepted (outstanding verification in the progress document); Phase 4 in progress (step 4.1 ready for review, 2026-12-09)  
 **Target application:** eApprovals (Angular 18)  
 **Development owner:** Matthew  
 **Initial milestone:** Thursday, December 10, 2026 — Angular scanning implemented or actively being implemented
@@ -268,6 +268,8 @@ If necessary, deliver a narrow vertical slice before broad detector adaptation. 
 3. Phase 3: value resolution for the attributes that `image-text-alternative` depends on (`alt`, `aria-label`, `aria-labelledby`, `title`, and the exclusion attributes `hidden`, `aria-hidden` and `role`).
 4. Phase 5 (slice only): the image finding appears through current-page scanning, repository scanning and automatic rescans, with an accurate range.
 5. Phase 4 and the rest of Phase 5: adapt the remaining detectors using the Phase 0 matrix, then complete integration.
+
+**Refinement (E1, approved 2026-12-09):** the existing scanning paths already pass the classification and compiler state to the scanner, so step 4 needs no Phase 5 code. It is delivered as Phase 4 step 4.1. Phase 4 then proceeds in reviewed steps (4.2–4.8), and the remaining Phase 5 scope is unchanged. The step breakdown, the three-valued notice policy (E3), presence semantics (E4), rule-specific exclusion (E5) and the reuse approach (E6) are recorded in `implementation-progress.md` Section 2.
 
 ## 8. Engineering and collaboration requirements
 

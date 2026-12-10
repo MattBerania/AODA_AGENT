@@ -247,6 +247,7 @@ Relevant test files:
 - `tests/angularTemplates.test.cjs`
 - `tests/angularParsing.test.cjs`
 - `tests/angularValues.test.cjs`
+- `tests/angularDetectors.test.cjs`
 
 Use detector tests for rule changes.
 

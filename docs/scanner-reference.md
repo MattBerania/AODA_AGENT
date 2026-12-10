@@ -123,9 +123,10 @@ code:
    that contain Angular-like syntax.
 
 An identified template is parsed by the Angular compiler (see below) and never
-falls back to the HTML parser. Accessibility checks are not yet adapted to
-Angular, so the outcome is always `skipped` with the evidence and the parse
-result in its reason. It is never reported as clean.
+falls back to the HTML parser. Only adapted checks run on Angular templates
+(see "Angular detectors"), so a parsed template is `partial` with the evidence
+and the available checks in its reason. It is never reported as fully
+analyzed while other checks are unavailable.
 `scanAccessibilityOutcome(source, fileUri, { template, angularCompiler })`
 receives the classification and the compiler state. Existing callers that omit
 them are unchanged, and `.cshtml` files are never reclassified.
@@ -166,7 +167,7 @@ stays synchronous and reads the loader's current state:
 | Loading | `skipped`: the parser is still loading. Results recorded while loading are refreshed once it settles, and the repository command waits for it. |
 | Unavailable | `skipped` with the load error. One warning is shown at activation. |
 | Ready, parse errors | `skipped` with the first error's line and column and a count of the others |
-| Ready, parsed | `skipped`: the element count, and that Angular checks are not yet available |
+| Ready, parsed | `partial`: adapted detectors run (see "Angular detectors") |
 | Unexpected internal error | `failed` |
 
 `parseAngularTemplate()` in `src/accessibility/angular.ts` calls
@@ -213,9 +214,9 @@ Limitations:
 
 ## Angular value resolution
 
-Angular templates are still `skipped`; detectors do not use these helpers
-yet. `src/accessibility/angularValues.ts` is pure: it reads the adapter's
-metadata, never evaluates an expression, and does not load the compiler.
+`src/accessibility/angularValues.ts` is pure: it reads the adapter's
+metadata, never evaluates an expression, and does not load the compiler. The
+Angular detectors use it (see "Angular detectors").
 
 Each binding carries a `value` derived from its expression's AST node types:
 
@@ -278,6 +279,82 @@ Value-resolution limitations:
 - A partly literal interpolation such as `aria-label="Edit {{ x }}"` is
   unresolved even though it cannot be blank.
 - `i18n-*` attributes resolve to the source-language value.
+
+`resolveAngularPresence(element, info, name)` answers a narrower question:
+does the rendered element have the attribute at all, whatever its value? It
+returns `present`, `absent` or `unknown` (with a reason and spans). Rules that
+only test for an attribute's existence use it.
+
+| Source | Presence |
+| --- | --- |
+| Static attribute | Present |
+| `[attr.x]` literal `null` or `undefined` / other literal | Absent / present |
+| `[attr.x]` expression or blank expression | Unknown (it may evaluate to `null`) |
+| `[alt]`, `[title]` or `alt="{{ x }}"` on a native element | Present, because the DOM setter always writes the attribute (even `"null"`). A blank expression (`[alt]`, `[alt]=""`) is unknown. |
+| `[hidden]` literal `true` / `false` / other | Present / absent / unknown |
+| Other property bindings, two-way bindings, custom-element inputs | Unknown |
+| Several bindings | Present or absent only if they all agree; otherwise unknown |
+
+Bindings override static attributes, so `alt="a" [attr.alt]="null"` is absent.
+
+## Angular detectors
+
+`src/accessibility/angularDetectors.ts` runs the detectors adapted so far
+(Phase 4, incremental) on the parsed template. Shared, route-independent
+pieces live in `src/accessibility/detectorCore.ts`: the issue factory (IDs,
+ranges, de-duplication, sorting), finding messages, the naming-attribute list
+and each adapted rule's verdict. The HTML/Razor route uses the same pieces, so
+equivalent static markup produces identical findings on both routes. The HTML
+loop, its global exclusion and the Razor heuristics are otherwise unchanged.
+
+**Three-valued verdicts.** Each rule computes `true`, `false` or `"unknown"`
+for an element with Kleene logic (`and(false, unknown)` is `false`;
+`or(true, unknown)` is `true`; otherwise unknown propagates).
+
+- `true`: a finding with the HTML route's rule ID, message, severity,
+  remediation and occurrence ID format, at the element's start tag.
+- `false`: nothing.
+- `"unknown"`: no finding, and one coverage notice at the element's start tag
+  (where the finding would have been), citing the deciding sources, for
+  example `Image Text Alternative not checked: depends on the runtime value of
+  [hidden]="collapsed" on <div>.`
+
+An unresolved value only produces a notice when it can change the verdict.
+`<img [hidden]="collapsed" alt="Logo">` produces nothing, because `alt` is
+present either way, and `<div hidden><img [attr.alt]="x"></div>` produces
+nothing, because the definite exclusion wins.
+
+**Outcome.** While detectors are adapted incrementally, every parsed Angular
+template is `partial`, even with no findings: completed static analysis of
+the available checks is not full rule coverage. The first notice (at 0:0)
+lists the available checks. The `reason` summarizes the evidence, the
+available checks and the number of undecided checks. Parse errors, an
+unavailable compiler and internal errors keep their earlier outcomes.
+
+| Rule | Angular status | Notes |
+| --- | --- | --- |
+| `image-text-alternative` | Supported (Phase 4.1) | Same verdict as HTML: no `alt` (any value) and no non-blank `aria-label`, `aria-labelledby` or `title`. `alt` uses presence; naming attributes use resolved values. Excluded by `hidden` or `aria-hidden="true"` on the image or a rendered ancestor, or a `none`/`presentation` role on the image. Checked once per source element in every branch, loop and fragment. |
+| All other rules | Not yet available | Not run on Angular templates. Ordinary HTML and CSHTML still run them. |
+
+Intentional differences from the HTML route:
+
+- Razor server-control exclusions (`runat`, `asp-*`) do not apply to Angular
+  templates.
+
+Limitations:
+
+- A directive or component input that captures `[alt]` on a native `img` is
+  treated as the DOM attribute.
+- Images rendered by child components and inline templates are not visible.
+- Presence is not quality: `[alt]="null"` renders `alt="null"` and passes,
+  as any static `alt` value does on the HTML route.
+- Notices are stored in the scan snapshot. The sidebar shows the `reason`,
+  and notices are not published to Problems.
+- Automated fix verification requires an `analyzed` rescan, so applied fixes
+  in Angular templates are reported as applied, not verified, while Angular
+  outcomes are `partial`. A proposed static `alt` does not take effect when a
+  binding such as `[attr.alt]="null"` overrides it; the rescan keeps the
+  finding.
 
 ## Legacy Razor smoke check
 

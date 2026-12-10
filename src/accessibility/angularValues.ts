@@ -106,6 +106,21 @@ function combine(results: readonly SourceResult[], spans: readonly OffsetSpan[],
 }
 
 /**
+ * Static attributes and bindings that can write `name` on the element. Names
+ * match case-insensitively on HTML elements and exactly on SVG and MathML.
+ */
+function sources(element: Element, info: AngularElementInfo, name: string) {
+  const html = element.namespaceURI === HTML;
+  const matches = (candidate: string) => html ? candidate.toLowerCase() === name.toLowerCase() : candidate === name;
+  const bindings = info.bindings.filter((binding) =>
+    binding.kind === "attribute" ? matches(binding.name)
+      : (binding.kind === "property" || binding.kind === "two-way") &&
+        (html ? normalized(binding.name) === normalized(name) : binding.name === name));
+  const statics: AngularStaticAttribute[] = info.attributes.filter((attribute) => matches(attribute.name));
+  return { bindings, statics };
+}
+
+/**
  * Resolve one attribute from an Angular element's static attributes and
  * bindings without evaluating anything. Names match case-insensitively on HTML
  * elements and exactly on SVG and MathML. Bindings override static attributes
@@ -114,22 +129,79 @@ function combine(results: readonly SourceResult[], spans: readonly OffsetSpan[],
  * Control flow does not affect the result.
  */
 export function resolveAngularAttribute(element: Element, info: AngularElementInfo, name: string): AttributeResolution {
-  const html = element.namespaceURI === HTML;
-  const matches = (candidate: string) => html ? candidate.toLowerCase() === name.toLowerCase() : candidate === name;
-
-  const bindings = info.bindings.filter((binding) =>
-    binding.kind === "attribute" ? matches(binding.name)
-      : (binding.kind === "property" || binding.kind === "two-way") &&
-        (html ? normalized(binding.name) === normalized(name) : binding.name === name));
+  const { bindings, statics } = sources(element, info, name);
   if (bindings.length > 0) {
     // Several bindings must agree; otherwise the runtime order decides the value.
     return combine(bindings.map((binding) => resolveBinding(element, binding)),
       bindings.map(({ span }) => span), bindings[0]!.expression);
   }
-
-  const statics: AngularStaticAttribute[] = info.attributes.filter((attribute) => matches(attribute.name));
   if (statics.length === 0) return { state: "missing" };
   return combine(statics.map(({ value, span }) => ({ state: "known", value, span })), statics.map(({ span }) => span), "");
+}
+
+/**
+ * Whether the rendered element has the attribute at all, whatever its value.
+ * Rules that only test for an attribute's existence (such as `alt`) use this;
+ * rules that need its value use `resolveAngularAttribute()`.
+ */
+export type PresenceResolution =
+  | { readonly state: "present" | "absent"; readonly span?: OffsetSpan }
+  | {
+    readonly state: "unknown";
+    readonly reason: UnresolvedReason;
+    readonly span: OffsetSpan;
+    readonly spans: readonly OffsetSpan[];
+    readonly expression: string;
+  };
+
+type SourcePresence = PresenceResolution;
+
+function bindingPresence(element: Element, binding: AngularBinding): SourcePresence {
+  const unknown = (reason: UnresolvedReason): SourcePresence =>
+    ({ state: "unknown", reason, span: binding.span, spans: [binding.span], expression: binding.expression });
+  if (binding.kind !== "attribute" && element.tagName.includes("-")) return unknown("component-input");
+  const { value } = binding;
+  if (binding.kind === "attribute") {
+    if (value.kind === "empty") return unknown("empty-expression");
+    if (value.kind === "expression") return unknown("expression");
+    // Angular removes the attribute for null/undefined and sets it for anything else.
+    return value.value === null || value.value === undefined
+      ? { state: "absent", span: binding.span }
+      : { state: "present", span: binding.span };
+  }
+  if (binding.kind !== "property") return unknown("property-binding");
+  if (STRING_REFLECTED.has(binding.name)) {
+    // The DOM setter always writes the attribute, even for null ("null"). A
+    // blank expression is left unknown because its compiled behaviour is not modelled.
+    return value.kind === "empty" ? unknown("empty-expression") : { state: "present", span: binding.span };
+  }
+  if (BOOLEAN_REFLECTED.has(binding.name)) {
+    if (value.kind === "literal" && value.value === true) return { state: "present", span: binding.span };
+    if (value.kind === "literal" && value.value === false) return { state: "absent", span: binding.span };
+    return unknown(value.kind === "empty" ? "empty-expression" : value.kind === "expression" ? "expression" : "property-literal");
+  }
+  return unknown("property-binding");
+}
+
+/**
+ * Resolve whether an attribute exists on the rendered element. Static sources
+ * mean present. Bindings override them: an `[attr.x]` binding whose value may
+ * be null, an unmodelled property, or bindings that disagree make the result
+ * unknown. A property binding to a string-reflected attribute (`[alt]`,
+ * `alt="{{ x }}"`) is present even though its value is unknown.
+ */
+export function resolveAngularPresence(element: Element, info: AngularElementInfo, name: string): PresenceResolution {
+  const { bindings, statics } = sources(element, info, name);
+  if (bindings.length === 0) return statics.length > 0 ? { state: "present", span: statics[0]!.span } : { state: "absent" };
+  const results = bindings.map((binding) => bindingPresence(element, binding));
+  const [first] = results;
+  if (first!.state !== "unknown" && results.every((result) => result.state === first!.state)) return first!;
+  const reasons = new Set(results.map((result) => result.state === "unknown" ? result.reason : "conflict"));
+  const reason = reasons.size === 1 ? [...reasons][0]! : "conflict";
+  const spans = bindings.map(({ span }) => span).sort((a, b) => a.start - b.start);
+  const deciding = results.find((result) => result.state === "unknown");
+  const expression = deciding?.state === "unknown" ? deciding.expression : bindings[0]!.expression;
+  return { state: "unknown", reason, span: spans[0]!, spans, expression };
 }
 
 /**
