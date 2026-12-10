@@ -1,6 +1,6 @@
 # OPS AODA Agent: Angular Implementation Plan
 
-**Status:** Approved direction; Phase 0 complete; Phases 1–3 implemented and accepted (outstanding verification in the progress document); Phase 4 in progress (step 4.1 approved; step 4.2 ready for review, 2026-12-09)  
+**Status:** Approved direction; Phase 0 complete; Phases 1–3 implemented and accepted (outstanding verification in the progress document); Phase 4 in progress (steps 4.1 and 4.2 approved; step 4.3 ready for review, 2026-12-10)  
 **Target application:** eApprovals (Angular 18)  
 **Development owner:** Matthew  
 **Initial milestone:** Thursday, December 10, 2026 — Angular scanning implemented or actively being implemented

@@ -4,9 +4,10 @@ import { createLineMap, parseAngularTemplate } from "./angular";
 import type { AngularCompilerState } from "./angularCompiler";
 import { analyzeAngularTemplate, ANGULAR_RULE_IDS } from "./angularDetectors";
 import {
-  ARIA_HIDDEN_FOCUSABLE_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector, IFRAME_NAME_MESSAGE,
-  iframeLacksName, IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, isAriaHiddenTrue, isFocusable,
-  isNativelyFocusable, isPositiveTabIndex, NAMING_ATTRIBUTES, parseTabIndex, positiveTabIndexMessage,
+  ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector,
+  EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, IFRAME_NAME_MESSAGE, iframeLacksName, IMAGE_TEXT_ALTERNATIVE_MESSAGE,
+  imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable, isNativelyFocusable, isPositiveTabIndex,
+  LINK_NAME_MESSAGE, NAMING_ATTRIBUTES, NON_CONTENT_TAGS, parseTabIndex, positiveTabIndexMessage,
 } from "./detectorCore";
 import { readInlineContrast } from "./inlineContrast";
 import { INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
@@ -172,7 +173,7 @@ function mayHaveNameFromContent(element: Element, ignoredControl?: Element): boo
     // may therefore be a runtime name, not proof that the runtime name is valid.
     if ("value" in node && node.value.trim() !== "") return true;
     if (!("tagName" in node)) continue;
-    if (["script", "style", "template"].includes(node.tagName)) continue;
+    if (NON_CONTENT_TAGS.includes(node.tagName)) continue;
     // Tag Helpers/server controls and dynamic attributes may generate names or
     // alter visibility. They are uncertain, not confirmed empty content.
     // A simple dynamic href changes the destination, not the naming content.
@@ -183,13 +184,12 @@ function mayHaveNameFromContent(element: Element, ignoredControl?: Element): boo
     // Presentation roles remove semantics, not the text of a nested span.
     if (isExcluded(node, false)) continue;
     if (node.namespaceURI !== "http://www.w3.org/1999/xhtml" || node.tagName.includes("-")) return true;
-    if (["input", "select", "textarea", "object", "iframe", "canvas", "audio", "video"].includes(node.tagName)) return true;
+    if (EMBEDDED_CONTENT_TAGS.includes(node.tagName)) return true;
     if (node.tagName === "img" && isExcluded(node)) continue;
     if (node !== element && hasNamingAttribute(node)) return true;
     if (node.tagName === "img") {
       const alt = node.attrs.find(({ name }) => name === "alt");
-      // Missing alt has possible filename fallback; the image rule handles it.
-      if (!alt || alt.value.trim() !== "") return true;
+      if (imageMayNameContent(alt !== undefined, alt !== undefined && alt.value.trim() !== "")) return true;
       continue;
     }
     for (const child of node.childNodes) pending.push(child);
@@ -377,7 +377,7 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     // Rule: empty-heading
     if (/^h[1-6]$/.test(node.tagName)) {
       if (!mayHaveNameFromContent(node)) {
-        addIssue("empty-heading", startTag, `Heading <${node.tagName}> has no discernible text. `);
+        addIssue("empty-heading", startTag, emptyHeadingMessage(node.tagName));
       }
       continue;
     }
@@ -416,11 +416,11 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     } else if (node.tagName === "button") {
       if (buttonMayHaveName(node, nodes)) continue;
       ruleId = "button-name";
-      message = "Button has no recognized accessible name. ";
+      message = BUTTON_NAME_MESSAGE;
     } else if (node.tagName === "a") {
       if (!node.attrs.some(({ name }) => name === "href") || mayHaveNameFromContent(node)) continue;
       ruleId = "link-name";
-      message = "Link has no recognized accessible name. ";
+      message = LINK_NAME_MESSAGE;
     } else if (node.tagName === "iframe") {
       if (!iframeLacksName(hasNamingAttribute(node), node.attrs.some(({ name }) => name === "role"))) continue;
       // A Razor-dynamic aria-hidden may hide the frame.

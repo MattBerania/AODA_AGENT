@@ -184,6 +184,13 @@ into parse5-shaped nodes that the existing detectors read:
   interpolation), events, references and template variables are kept in
   `elementInfo` with their expressions, unevaluated expression ASTs and spans.
   Interpolated text and ICU expressions are text nodes marked as dynamic.
+  Interpolated text also records its literal text (`staticText`) and its value
+  as for an interpolated binding. A bound expression that can never be nullish
+  (an array or object literal, or an interpolation) is marked `nonNullish`.
+- An `ng-container` with input bindings, or one hosting a structural directive
+  other than `*ngIf` and `*ngFor` (for example `*ngTemplateOutlet`), is
+  recorded in `contentOutlets`: a directive may fill it with content that is
+  not in its children.
 - `ng-container`, `ng-template`, `ng-content` and control-flow blocks are not
   DOM elements. Their children attach to the nearest rendered ancestor, and
   each node records a control-flow path: `exclusive` (branches of one `@if`,
@@ -242,6 +249,7 @@ Names match case-insensitively on HTML elements and exactly on SVG and MathML.
 | Static `alt="x"`, `alt=""`, `alt` | Known (empty is known, not missing) |
 | `[attr.alt]` literal / `null` or `undefined` | Known as `String(value)` / missing |
 | `[alt]` or `[title]` literal string, number or boolean | Known |
+| `[id]` literal string, number or boolean (every HTML element) | Known; `null`/`undefined` are unresolved |
 | `[alt]` or `[title]` bound to `null` or `undefined` | Unresolved (`property-literal`) |
 | `[tabindex]` or `[tabIndex]` integer literal, or integer string such as `'07'` (int32 range) | Known as the integer the `tabIndex` setter writes (`"7"`) |
 | `[tabIndex]` other literals (`1.5`, `true`, `null`, `'abc'`) | Unresolved (`property-literal`) |
@@ -354,12 +362,39 @@ unavailable compiler and internal errors keep their earlier outcomes.
 | `image-text-alternative` | Supported (Phase 4.1) | Same verdict as HTML: no `alt` (any value) and no non-blank `aria-label`, `aria-labelledby` or `title`. `alt` uses presence; naming attributes use resolved values. |
 | `iframe-name` | Supported (Phase 4.2) | Same verdict as HTML: no non-blank naming attribute and no `role` attribute of any value. Naming attributes use resolved values; `role` uses presence. |
 | `tabindex-positive` | Supported (Phase 4.2) | Same verdict and message as HTML: a resolved `tabindex` that is an integer greater than 0 after trimming. Static, `[attr.tabindex]`, `[tabindex]`/`[tabIndex]` integer literals and literal interpolation are resolved. |
-| `aria-hidden-focusable` | Supported (Phase 4.2) | Same verdict as HTML: the element's own resolved `aria-hidden` is `true` and it is focusable. A valid integer `tabindex` decides focusability; otherwise native focusability (`button`, `select`, `textarea`, `iframe`; `input` unless `type="hidden"`; `a` with an `href`; never with `disabled`). On anchors, a static `routerLink` or one bound to a non-null literal counts as an `href`; it never removes one. |
+| `aria-hidden-focusable` | Supported (Phase 4.2) | Same verdict as HTML: the element's own resolved `aria-hidden` is `true` and it is focusable. A valid integer `tabindex` decides focusability; otherwise native focusability (`button`, `select`, `textarea`, `iframe`; `input` unless `type="hidden"`; `a` with an `href`; never with `disabled`). On anchors, a static `routerLink`, or one bound to a non-null literal, an array or object literal or an interpolation, counts as an `href`; it never removes one. |
 | `clickable-non-interactive` | Partial (Phase 4.2) | Same verdict and message as HTML for a `div`/`span` with a static `onclick` or an element-level `(click)`/`on-click` handler: reported unless it has both a `tabindex` attribute (presence) and a non-blank `role`. Global listeners (`(document:click)`, `(window:click)`, `(body:click)`) are not element handlers. Partial because directive host bindings are not visible (see limitations). |
+| `empty-heading` | Supported (Phase 4.3) | Same verdict and message as HTML: an `h1`–`h6` with no possible name from its naming attributes or content (see "Name from content"). Any `role` or a missing closing tag makes the heading possibly named, as on HTML. |
+| `button-name` | Supported (Phase 4.3) | Same verdict and message as HTML: no possible name from naming attributes, content, a wrapping `<label>`, or a `<label for>` matching the button's `id` (label content is not validated, as on HTML). A dynamic `id` or `for` that may associate a label is undecided. |
+| `link-name` | Supported (Phase 4.3) | Same verdict and message as HTML for an anchor with an `href` (presence, or `routerLink` evidence as for `aria-hidden-focusable`) and no possible name. A bound `routerLink` that may be nullish makes the `href` undecided. |
 | All other rules | Not yet available | Not run on Angular templates. Ordinary HTML and CSHTML still run them. |
 
 Every rule is checked once per source element in every branch, loop and
-fragment.
+fragment. Rules run in the HTML route's per-element order, so findings at the
+same position are listed identically on both routes.
+
+**Name from content** (`empty-heading`, `button-name`, `link-name`) follows the
+HTML route's `mayHaveNameFromContent` order, three-valued:
+
+| Content | Contribution |
+| --- | --- |
+| Static non-blank text; interpolated text with non-blank literal text (`Save {{ n }}`); a literal interpolation (`{{ 'Save' }}`) | Name |
+| Blank text, `{{ '' }}`, `{{ null }}`; `script`/`style`/`template` | Nothing |
+| Pure interpolation (`{{ label }}`, pipes) and ICU expressions | Undecided |
+| A descendant's non-blank naming attribute (`aria-label`, `aria-labelledby`, `title`) | Name; dynamic values are undecided |
+| A descendant image: missing `alt` (file-name fallback), non-blank `alt` / empty `alt` | Name / nothing; a dynamic `alt` is undecided. An image with a presentation role contributes nothing. |
+| A descendant with `hidden` or `aria-hidden="true"` | Nothing; a dynamic value is undecided (strict D8) |
+| Foreign content (`svg`, MathML) and embedded content (`input`, `select`, `textarea`, `object`, `iframe`, `canvas`, `audio`, `video`) | Name (possible), as on HTML |
+| A custom element (`app-icon`, `mat-icon`) | Undecided, unless it has a non-blank naming attribute: its component renders the content |
+| `<ng-content>` | Undecided: the parent component projects the content |
+| An `ng-container` outlet (`*ngTemplateOutlet`, `[ngComponentOutlet]`, other directives) | Undecided |
+| `[textContent]`/`[innerText]` with a string literal / any other value; `[innerHTML]` | Name if non-blank / undecided; undecided. The binding replaces the element's children. |
+| Content under control flow the element does not share (`@if`, `@switch`, `@for`, `@defer` branches, `*ngIf`, `*ngFor`, `ng-template`, `<ng-content>` fallback) | Undecided when it would supply a name; nothing when it is empty in every rendering. `ng-container` alone does not affect rendering. |
+
+Notices name the deciding source, for example `depends on the runtime value of
+{{ label }}`, `depends on the content of <mat-icon>`, `depends on content
+projected into <ng-content>` or `depends on conditional content (@if
+(saving)) and 1 more`.
 
 **Per-rule exclusion policy.** The HTML route skips an element for most rules
 when `hidden` or `aria-hidden="true"` is on it or an ancestor, or when it has a
@@ -375,6 +410,8 @@ the focus order, and a presentation role is ignored on focusable elements.
 | `tabindex-positive` | Excludes | Does not exclude | Does not exclude |
 | `aria-hidden-focusable` | Excludes | (the rule's subject: the element's own value) | Does not exclude |
 | `clickable-non-interactive` | Excludes | Does not exclude | Does not exclude |
+| `empty-heading` | Excludes | Excludes | Excludes (any role already makes it possibly named) |
+| `button-name`, `link-name` | Excludes | Excludes | Does not exclude: ignored on focusable elements (any role already makes them possibly named) |
 
 An unresolved exclusion value (for example `[hidden]="collapsed"` on an
 ancestor) produces a notice only when the rest of the verdict is a violation.
@@ -403,6 +440,11 @@ Limitations:
 - `routerLink` is recognized by name. On an anchor it is evidence of an
   `href`; RouterLink's `tabindex` on non-anchor elements is not modelled.
 - Elements rendered by child components and inline templates are not visible.
+- Content in an exhaustive set of branches (for example `@if { Saving }
+  @else { Save }`) is undecided, even though one branch always renders.
+- Label association for `button-name` ignores control flow and label
+  visibility, as on the HTML route, and `[for]`/`[htmlFor]` property bindings
+  are undecided.
 - Presence is not quality: `[alt]="null"` renders `alt="null"` and passes,
   as any static `alt` value does on the HTML route.
 - Notices are stored in the scan snapshot. The sidebar shows the `reason`,

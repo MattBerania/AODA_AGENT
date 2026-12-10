@@ -5,7 +5,8 @@ const { getRule } = require('../dist/accessibility/rules.js');
 
 const fileUri = 'file:///repo/workspace/src/app/demo.component.html';
 const template = { kind: 'angular', evidence: 'templateUrl', source: '/repo/workspace/src/app/demo.component.ts' };
-const CHECKS = 'image-text-alternative, iframe-name, tabindex-positive, aria-hidden-focusable, clickable-non-interactive';
+const CHECKS = 'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, ' +
+  'button-name, link-name, iframe-name';
 const ADAPTED = CHECKS.split(', ');
 const COVERAGE = `Angular templates are currently checked for ${CHECKS} only. Other checks are not yet available for Angular templates.`;
 let ready;
@@ -214,7 +215,7 @@ test('Angular outcomes stay partial while detectors are adapted; unadapted rules
   assert.equal(scan('<img [attr.alt]="a"><img [hidden]="h">').reason, `${prefix} 2 checks depend on runtime values and were not decided.`);
 
   // Rules not yet adapted run on the HTML route only.
-  const unadapted = '<button></button><div id="a"></div><div id="a"></div><h1></h1>';
+  const unadapted = '<div id="a"></div><div id="a"></div><table><tr><td>x</td></tr></table><video></video>';
   assert.ok(scanHtml(unadapted).issues.length >= 3);
   assert.deepEqual(scan(unadapted).issues, []);
 
@@ -228,11 +229,16 @@ test('Angular outcomes stay partial while detectors are adapted; unadapted rules
 function forRule(source, ruleId) {
   const outcome = scan(source);
   assert.equal(outcome.status, 'partial', source);
-  const prefix = `${getRule(ruleId).title} not checked: depends on the runtime value of `;
+  const prefix = `${getRule(ruleId).title} not checked: depends on `;
+  const cause = (message) => {
+    const rest = message.slice(prefix.length, -1);
+    // Value causes are quoted source text; content causes keep their description.
+    return rest.startsWith('the runtime value of ') ? rest.slice('the runtime value of '.length) : rest;
+  };
   return {
     findings: outcome.issues.filter((issue) => issue.ruleId === ruleId).map((issue) => text(source, issue.range)),
     notices: outcome.notices.slice(1).filter((notice) => notice.message.startsWith(prefix))
-      .map((notice) => [text(source, notice.range), notice.message.slice(prefix.length, -1)]),
+      .map((notice) => [text(source, notice.range), cause(notice.message)]),
   };
 }
 const startTagOf = (source, tagName) => new RegExp(`<${tagName}\\b[^>]*>`, 'i').exec(source)[0];
@@ -363,6 +369,7 @@ test('aria-hidden-focusable: own aria-hidden plus tabindex or native focusabilit
       // RouterLink writes href on anchors; it only adds evidence of an href.
       ['<a routerLink="/x" aria-hidden="true">x</a>', 'a'],
       ['<a [routerLink]="\'/x\'" aria-hidden="true">x</a>', 'a'],
+      ['<a [routerLink]="[\'/x\', id]" aria-hidden="true">x</a>', 'a'],
       ['<a href="/x" [routerLink]="link" aria-hidden="true">x</a>', 'a'],
       ['<div aria-hidden="true" tabindex="0"></div>', 'div'],
       ['<div aria-hidden="true" [tabIndex]="0"></div>', 'div'],
@@ -455,17 +462,17 @@ test('rules are evaluated independently on the same element', () => {
     { findings: [['aria-hidden-focusable', '<iframe aria-hidden="true">']], notices: [] });
   assert.deepEqual(describe('<div aria-hidden="true" tabindex="1" (click)="go()"></div>'), {
     findings: [
-      ['tabindex-positive', '<div aria-hidden="true" tabindex="1" (click)="go()">'],
       ['aria-hidden-focusable', '<div aria-hidden="true" tabindex="1" (click)="go()">'],
+      ['tabindex-positive', '<div aria-hidden="true" tabindex="1" (click)="go()">'],
       ['clickable-non-interactive', '<div aria-hidden="true" tabindex="1" (click)="go()">'],
     ], notices: [],
   });
   // One unresolved source can leave several rules undecided; each gets its own notice.
   const source = '<iframe [attr.aria-hidden]="h"></iframe>';
   assert.deepEqual(describe(source), { findings: [], notices: [
-    ['<iframe [attr.aria-hidden]="h">', 'iframe Accessible Name not checked: depends on the runtime value of [attr.aria-hidden]="h".'],
     ['<iframe [attr.aria-hidden]="h">',
       'Focusable Element Hidden from Assistive Tech not checked: depends on the runtime value of [attr.aria-hidden]="h".'],
+    ['<iframe [attr.aria-hidden]="h">', 'iframe Accessible Name not checked: depends on the runtime value of [attr.aria-hidden]="h".'],
   ] });
 });
 
@@ -538,7 +545,7 @@ test('static markup gives the same Phase 4.2 findings on both routes, except doc
     '<p>😀😀 <span onclick="go()" tabindex="7"></span></p>',
   ];
   for (const source of corpus) assert.deepEqual(adapted(scan(source)), adapted(scanHtml(source)), source);
-  for (const ruleId of ADAPTED.slice(1)) {
+  for (const ruleId of ['iframe-name', 'tabindex-positive', 'aria-hidden-focusable', 'clickable-non-interactive']) {
     assert.ok(corpus.some((source) => scanHtml(source).issues.some((issue) => issue.ruleId === ruleId)), ruleId);
   }
 
@@ -559,4 +566,266 @@ test('static markup gives the same Phase 4.2 findings on both routes, except doc
     assert.deepEqual(ids(scanHtml(source)), html, source);
     assert.deepEqual(ids(scan(source)), angular, source);
   }
+});
+
+test('empty-heading: static, literal and descendant content; dynamic, projected, component and conditional content are notices', () => {
+  check('empty-heading', 'h2', {
+    finding: [
+      '<h2></h2>',
+      '<h2>   </h2>',
+      '<h2>&nbsp;</h2>',
+      '<h2><span></span></h2>',
+      '<h2><img src="a.png" alt=""></h2>',
+      '<h2><img src="a.png" alt="Logo" role="presentation"></h2>',
+      '<h2><span hidden>Title</span></h2>',
+      '<h2><span aria-hidden="true">Title</span></h2>',
+      '<h2>{{ \'\' }}</h2>',
+      '<h2>{{ null }}</h2>',
+      '<h2 aria-label=" " [attr.title]="null"></h2>',
+      '<h2 [textContent]="\'\'"></h2>',
+      // Conditional content that is empty in every rendering cannot supply a name.
+      '<h2>@if (open) { <span></span> }</h2>',
+      ['<div aria-hidden="false"><h3></h3></div>', 'h3'],
+      // Unrelated dynamic bindings and events do not suppress the finding.
+      '<h2 [class.big]="big" (click)="toggle()" [attr.data-id]="id"><span [ngClass]="classes"></span></h2>',
+    ],
+    clean: [
+      '<h2>Title</h2>',
+      '<h2>Total {{ count }}</h2>',
+      '<h2>{{ \'Title\' }}</h2>',
+      '<h2 aria-label="Title"></h2>',
+      '<h2 [attr.aria-label]="\'Title\'"></h2>',
+      '<h2 title="Title"></h2>',
+      '<h2 [textContent]="\'Title\'"></h2>',
+      '<h2><img src="a.png" alt="Logo"></h2>',
+      '<h2><img [alt]="\'Logo\'"></h2>',
+      // A missing alt may fall back to the file name; the image rule reports it.
+      '<h2><img src="a.png"></h2>',
+      '<h2><span aria-label="Title"></span></h2>',
+      '<h2><svg></svg></h2>',
+      '<h2><ng-container>Title</ng-container></h2>',
+      '<h2>Title @if (x) { <app-badge></app-badge> }</h2>',
+      '<h2><span [hidden]="h">A</span>B</h2>',
+      '<h2><app-icon aria-label="Title"></app-icon></h2>',
+      // Any role makes the heading's naming rules uncertain (HTML parity).
+      '<h2 role="presentation"></h2>',
+      '<h2 role="heading"></h2>',
+      '<h2 hidden></h2>',
+      '<div hidden><h2></h2></div>',
+      '<section aria-hidden="true"><h2></h2></section>',
+      '<h2 [hidden]="h">Title</h2>',
+    ],
+    notice: [
+      ['<h2>{{ title }}</h2>', '{{ title }}'],
+      ['<h2>\n  {{ title | translate }}\n</h2>', '{{ title | translate }}'],
+      ['<h2>{count, plural, =0 {none} other {many}}</h2>', '{count, plural, =0 {none} other {many}}'],
+      ['<h2><app-title></app-title></h2>', 'the content of <app-title>'],
+      ['<h2><ng-content></ng-content></h2>', 'content projected into <ng-content>'],
+      ['<h2><ng-content select="[title]"></ng-content></h2>', 'content projected into <ng-content select="[title]">'],
+      ['<h2>@if (loaded) { Title }</h2>', 'conditional content (@if (loaded))'],
+      ['<h2><span *ngIf="show">Title</span></h2>', 'conditional content (*ngIf="show")'],
+      ['<h2><ng-template [ngIf]="x"><span>T</span></ng-template></h2>', 'conditional content (<ng-template>)'],
+      ['<h2 [attr.aria-label]="label"></h2>', '[attr.aria-label]="label"'],
+      ['<h2 [textContent]="title"></h2>', '[textContent]="title"'],
+      ['<h2><img [src]="u" [alt]="caption"></h2>', '[alt]="caption" on <img>'],
+      ['<h2><span [hidden]="busy">Title</span></h2>', '[hidden]="busy" on <span>'],
+      ['<div [hidden]="h"><h2></h2></div>', '[hidden]="h" on <div>'],
+      ['<h2 [attr.role]="r"></h2>', '[attr.role]="r"'],
+      ['<h2><app-icon aria-hidden="true"></app-icon>{{ t }}</h2>', '{{ t }}'],
+    ],
+  });
+});
+
+test('button-name: names, labels and content; dynamic names and content are notices', () => {
+  check('button-name', 'button', {
+    finding: [
+      '<button></button>',
+      '<button type="button"><span class="icon"></span></button>',
+      '<button><img src="i.png" alt=""></button>',
+      '<button><span aria-hidden="true">x</span></button>',
+      '<button>{{ \'\' }}</button>',
+      '<button [attr.aria-label]="null"></button>',
+      '<label for="other">Save</label><button id="save"></button>',
+      '<button [id]="\'save\'"></button><label for="other">Save</label>',
+      '<button>@if (x) { <span></span> }</button>',
+      '<div aria-hidden="false"><button></button></div>',
+      '<button (click)="save()" [class.primary]="p" [disabled]="busy" [attr.data-id]="id"></button>',
+    ],
+    clean: [
+      '<button>Save</button>',
+      '<button>Save {{ count }}</button>',
+      '<button aria-label="Close"></button>',
+      '<button [attr.aria-label]="\'Close\'"><mat-icon>close</mat-icon></button>',
+      '<button title="Close"></button>',
+      '<button><img src="x.svg" alt="Close"></button>',
+      '<button><svg></svg></button>',
+      '<label for="b">Save</label><button id="b"></button>',
+      '<button [id]="\'b\'"></button><label [attr.for]="\'b\'">Save</label>',
+      '<label>Save <button></button></label>',
+      // A presentation role is ignored on a focusable button, but any role makes its naming uncertain (HTML parity).
+      '<button role="presentation"></button>',
+      '<button hidden></button>',
+      '<button aria-hidden="true"></button>',
+      '<div hidden><button></button></div>',
+      '<button [textContent]="\'Save\'"></button>',
+      '<button>Save @if (x) { <app-badge></app-badge> }</button>',
+      '<button [hidden]="h">Save</button>',
+    ],
+    notice: [
+      ['<button>{{ label }}</button>', '{{ label }}'],
+      ['<button>{{ \'SAVE\' | translate }}</button>', '{{ \'SAVE\' | translate }}'],
+      ['<button><mat-icon>close</mat-icon></button>', 'the content of <mat-icon>'],
+      ['<button><ng-content></ng-content></button>', 'content projected into <ng-content>'],
+      ['<button>@if (saving) { Saving } @else { Save }</button>', 'conditional content (@if (saving)) and 1 more'],
+      ['<button [attr.aria-label]="label"></button>', '[attr.aria-label]="label"'],
+      ['<button [ariaLabel]="label"></button>', '[ariaLabel]="label"'],
+      ['<button [id]="buttonId"></button><label for="x">Save</label>', '[id]="buttonId"'],
+      ['<label [attr.for]="target">Save</label><button id="b"></button>', '[attr.for]="target" on <label>'],
+      ['<button><span [hidden]="busy">Save</span></button>', '[hidden]="busy" on <span>'],
+      ['<button [attr.aria-hidden]="h"></button>', '[attr.aria-hidden]="h"'],
+      ['<button [innerHTML]="html"></button>', '[innerHTML]="html"'],
+      ['<button><img [src]="u" [attr.alt]="altText"></button>', '[attr.alt]="altText" on <img>'],
+      // Outlet directives render content that is not in the template's children.
+      ['<button><ng-container *ngTemplateOutlet="icon"></ng-container></button>', 'content rendered into <ng-container> by a directive'],
+      ['<button><ng-container [ngComponentOutlet]="iconComponent"></ng-container></button>',
+        'content rendered into <ng-container> by a directive'],
+    ],
+  });
+  // An empty *ngIf container renders nothing in any case.
+  assert.deepEqual(forRule('<button><ng-container *ngIf="x"></ng-container></button>', 'button-name'),
+    { findings: ['<button>'], notices: [] });
+});
+
+test('link-name: href and RouterLink anchors; dynamic links and content are notices', () => {
+  check('link-name', 'a', {
+    finding: [
+      '<a href="/x"></a>',
+      '<a href=""></a>',
+      '<a [href]="url"></a>',
+      // RouterLink writes href on anchors; array literals and interpolations are never nullish.
+      '<a routerLink="/x"></a>',
+      '<a [routerLink]="\'/x\'"><i class="icon"></i></a>',
+      '<a [routerLink]="[\'/users\', id]"></a>',
+      '<a routerLink="/users/{{ id }}"></a>',
+      '<a href="/x"><img src="i.png" alt=""></a>',
+      '<a href="/x"><span hidden>Home</span></a>',
+      '<a href="/x" (click)="go()" [class.active]="active" [attr.data-id]="id"></a>',
+    ],
+    clean: [
+      '<a href="/x">Home</a>',
+      '<a>Home</a>',
+      '<a></a>',
+      '<a [routerLink]="null"></a>',
+      '<a [attr.href]="null"></a>',
+      '<a routerLink="/x" aria-label="Home"></a>',
+      '<a routerLink="/x"><img src="h.svg" alt="Home"></a>',
+      '<a routerLink="/x">{{ \'Home\' }}</a>',
+      '<a routerLink="/x">Page {{ n }}</a>',
+      '<a href="/x" [textContent]="\'Home\'"></a>',
+      '<a href="/x" hidden></a>',
+      '<a href="/x" aria-hidden="true"></a>',
+      '<a href="/x" role="button"></a>',
+    ],
+    notice: [
+      ['<a [routerLink]="link"></a>', '[routerLink]="link"'],
+      ['<a [routerLink]="link">{{ label }}</a>', '[routerLink]="link" and 1 more'],
+      ['<a routerLink="/x">{{ label }}</a>', '{{ label }}'],
+      ['<a [attr.href]="url"></a>', '[attr.href]="url"'],
+      ['<a routerLink="/x"><app-icon></app-icon></a>', 'the content of <app-icon>'],
+      ['<a routerLink="/x"><span *ngIf="show">Home</span></a>', 'conditional content (*ngIf="show")'],
+      ['<a routerLink="/x"><img [src]="logo" [alt]="logoAlt"></a>', '[alt]="logoAlt" on <img>'],
+      ['<a routerLink="/x" [attr.aria-label]="label"></a>', '[attr.aria-label]="label"'],
+      ['<nav [hidden]="closed"><a href="/x"></a></nav>', '[hidden]="closed" on <nav>'],
+    ],
+  });
+});
+
+test('Phase 4.3 notices describe content causes', () => {
+  assert.deepEqual(describe('<button><mat-icon>close</mat-icon></button>').notices, [[
+    '<button>', 'Button Accessible Name not checked: depends on the content of <mat-icon>.',
+  ]]);
+  assert.deepEqual(describe('<h2>@switch (mode) { @case (\'a\') { A } @default { B } }</h2>').notices, [[
+    '<h2>', 'Empty Heading not checked: depends on conditional content (@case (\'a\')) and 1 more.',
+  ]]);
+  assert.deepEqual(describe('<a routerLink="/x"><span>{{ label }}</span></a>').notices, [[
+    '<a routerLink="/x">', 'Link Accessible Name not checked: depends on the runtime value of {{ label }} on <span>.',
+  ]]);
+});
+
+test('Phase 4.3 rules are checked once in every branch, loop and fragment', () => {
+  const blocks = [
+    ['@if (a) {', '} @else {', '}'],
+    ['@for (x of xs; track x) {', '} @empty {', '}'],
+    ['<ng-template #tpl>', '', '</ng-template>'],
+    ['<ng-container *ngIf="x">', '', '</ng-container>'],
+  ];
+  const body = '<button></button><a href="/x"></a><h2></h2>';
+  const source = blocks.map(([open, middle, close]) => `${open} ${body} ${middle}${middle ? ' ' + body + ' ' : ''}${close}`).join('\n');
+  const findings = scan(source).issues.map((issue) => issue.ruleId);
+  for (const ruleId of ['button-name', 'link-name', 'empty-heading']) {
+    assert.equal(findings.filter((id) => id === ruleId).length, 6, ruleId);
+  }
+});
+
+test('Phase 4.3 finding and notice ranges are exact with CRLF, surrogate pairs and multi-line start tags', () => {
+  const source = '<p>😀 <button\r\n  type="button"\r\n  (click)="go()"></button></p>\r\n<h2>\r\n  {{ title }}\r\n</h2>';
+  const outcome = scan(source);
+  assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]),
+    [['button-name', { startLine: 0, startCharacter: 6, endLine: 2, endCharacter: 17 }]]);
+  assert.equal(text(source, outcome.issues[0].range), '<button\r\n  type="button"\r\n  (click)="go()">');
+  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 3, startCharacter: 0, endLine: 3, endCharacter: 4 }]);
+});
+
+test('static markup gives the same Phase 4.3 findings on both routes', () => {
+  const named = (outcome) => outcome.issues.filter((issue) => ['button-name', 'link-name', 'empty-heading'].includes(issue.ruleId));
+  const corpus = [
+    '<button></button>',
+    '<button> </button>',
+    '<button>Save</button>',
+    '<button aria-label=" "></button>',
+    '<button title="t"></button>',
+    '<button><span></span></button>',
+    '<button><img src="a.png" alt=""></button>',
+    '<button><img src="a.png"></button>',
+    '<button><img src="a.png" alt="x"></button>',
+    '<button><img src="a.png" alt="x" role="none"></button>',
+    '<button><span hidden>x</span></button>',
+    '<button><span aria-hidden="true">x</span><span aria-hidden="false"></span></button>',
+    '<button><span aria-label="x"></span></button>',
+    '<button><svg></svg></button>',
+    '<button><input></button>',
+    '<button><app-icon></app-icon></button>',
+    '<button role="presentation"></button>',
+    '<button hidden></button>',
+    '<button aria-hidden="true"></button>',
+    '<label for="b">x</label><button id="b"></button>',
+    '<label for="c">x</label><button id="b"></button>',
+    '<label>x<button></button></label>',
+    '<button id=""></button><label for="">x</label>',
+    '<a href="/x"></a>',
+    '<a></a>',
+    '<a href="/x">Home</a>',
+    '<a href="/x"><img src="a.png" alt=""></a>',
+    '<a href=""></a>',
+    '<a href="/x" role="link"></a>',
+    '<a href="/x" aria-hidden="true"></a>',
+    '<h1></h1>',
+    '<h2>T</h2>',
+    '<h3><span> </span></h3>',
+    '<h4 aria-label="x"></h4>',
+    '<h5 role="none"></h5>',
+    '<div hidden><h6></h6></div>',
+    '<h1>&nbsp;</h1>',
+    '<section aria-hidden="true"><h2></h2><button></button></section>',
+    '<ul>\r\n  <li><a\r\n    href="/x"></a></li>\r\n</ul>',
+    '<p>😀😀 <button></button></p>',
+  ];
+  for (const source of corpus) assert.deepEqual(named(scan(source)), named(scanHtml(source)), source);
+  for (const ruleId of ['button-name', 'link-name', 'empty-heading']) {
+    assert.ok(corpus.some((source) => scanHtml(source).issues.some((issue) => issue.ruleId === ruleId)), ruleId);
+  }
+  // Documented difference: Razor server-control exclusions apply to the HTML/Razor route only.
+  const source = '<div runat="server"><button></button></div>';
+  assert.deepEqual(named(scanHtml(source)), []);
+  assert.deepEqual(named(scan(source)).map(({ ruleId }) => ruleId), ['button-name']);
 });

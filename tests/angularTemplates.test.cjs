@@ -83,6 +83,7 @@ const expected = {
   '/repo/workspace/src/app/legacy/archive.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/gallery/gallery.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/interactions/interactions.component.html': 'angular:convention:/repo/workspace/angular.json',
+  '/repo/workspace/src/app/naming/naming.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/projects/admin/src/app/panel.html': 'angular:templateUrl:/repo/workspace/projects/admin/src/app/admin-panel.ts',
   '/repo/workspace/nested/apps/widget/src/widget.component.html': 'angular:convention:/repo/workspace/nested/angular.json',
   '/repo/workspace/src/index.html': 'html',
@@ -330,7 +331,7 @@ test('current-file and repository scanning classify every fixture consistently; 
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
       assert.equal(current.status, 'partial', path);
-      assert.match(current.reason, /Static analysis completed for image-text-alternative, iframe-name, tabindex-positive, aria-hidden-focusable, clickable-non-interactive\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
+      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, button-name, link-name, iframe-name\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
       assert.equal(host.collection.entries.get(document.uri).length, current.issues.length, path);
     } else {
       assert.notEqual(current.status, 'skipped', path);
@@ -356,6 +357,18 @@ test('current-file and repository scanning classify every fixture consistently; 
   assert.deepEqual(interactions.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
     ['iframe Accessible Name not checked: depends on the runtime value of [title]="mapTitle".', 2],
     ['Focusable Element Hidden from Assistive Tech not checked: depends on the runtime value of [attr.aria-hidden]="hideHelp".', 6],
+  ]);
+  // The naming fixture exercises the Phase 4.3 rules (zero-based lines).
+  const naming = repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith('/naming.component.html'))];
+  assert.deepEqual(naming.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [
+    ['empty-heading', 1], ['button-name', 3], ['link-name', 6], ['link-name', 8],
+  ]);
+  assert.deepEqual(naming.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+    ['Empty Heading not checked: depends on the runtime value of {{ title }}.', 2],
+    ['Button Accessible Name not checked: depends on the content of <mat-icon>.', 4],
+    ['Link Accessible Name not checked: depends on the runtime value of [alt]="userName" on <img>.', 9],
+    ['Button Accessible Name not checked: depends on conditional content (@if (saving)) and 1 more.', 10],
+    ['Empty Heading not checked: depends on the runtime value of [hidden]="collapsed".', 11],
   ]);
   const razorOutcome = repository.outcomes.at(-1);
   assert.deepEqual(razorOutcome.issues, scanAccessibilityOutcome(razor, 'file:///repo/workspace/Views/contact.cshtml').issues);

@@ -1,28 +1,49 @@
 import type { DefaultTreeAdapterMap } from "parse5";
 import type { AccessibilityIssue, CoverageNotice } from "../types/accessibility";
-import type { AngularElementInfo, AngularTemplate, OffsetSpan } from "./angular";
+import type {
+  AngularContentOutlet, AngularElementInfo, AngularProjectionSlot, AngularTemplate, ControlFlowStep, OffsetSpan,
+} from "./angular";
 import {
-  resolveAngularAttribute, resolveAngularExclusion, resolveAngularPresence, type ExclusionPolicy, type UnresolvedReason,
+  resolveAngularAttribute, resolveAngularExclusion, resolveAngularPresence, type AttributeResolution, type ExclusionPolicy,
+  type UnresolvedReason,
 } from "./angularValues";
 import {
-  and, ARIA_HIDDEN_FOCUSABLE_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector,
-  IFRAME_NAME_MESSAGE, iframeLacksName, IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, isAriaHiddenTrue,
-  isFocusable, isNativelyFocusable, isPositiveTabIndex, NAMING_ATTRIBUTES, not, or, parseTabIndex,
-  positiveTabIndexMessage, toSourceRange, type Tri,
+  and, ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage,
+  createIssueCollector, EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, IFRAME_NAME_MESSAGE, iframeLacksName,
+  IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable,
+  isNativelyFocusable, isPositiveTabIndex, LINK_NAME_MESSAGE, NAMING_ATTRIBUTES, NON_CONTENT_TAGS, not, or,
+  parseTabIndex, positiveTabIndexMessage, toSourceRange, type Tri,
 } from "./detectorCore";
 import { getRule } from "./rules";
 
 type Element = DefaultTreeAdapterMap["element"];
+type TextNode = DefaultTreeAdapterMap["textNode"];
 
 const HTML = "http://www.w3.org/1999/xhtml";
 
-/** One source whose runtime value kept a verdict from being decided. */
+/** Why content that may supply an accessible name cannot be read from the template. */
+export type ContentReason =
+  /** Interpolated text or an ICU expression with no literal text. */
+  | "dynamic-text"
+  /** An `<ng-content>` slot; the parent component supplies its content. */
+  | "projected-content"
+  /** A custom element; its component's template renders the content. */
+  | "component-content"
+  /** An `ng-container` that a directive may fill, such as `*ngTemplateOutlet`. */
+  | "outlet-content"
+  /** Content under control flow that may render zero times. */
+  | "conditional-content";
+
+/** One source that kept a verdict from being decided. */
 export interface DecisionCause {
-  /** The element carrying the source: the checked element or one of its rendered ancestors. */
+  /** The element carrying the source: the checked element, a rendered ancestor or a descendant. */
   readonly element: Element;
+  /** The attribute, `#text` or `#content`. */
   readonly attribute: string;
-  readonly reason: UnresolvedReason;
+  readonly reason: UnresolvedReason | ContentReason;
   readonly span: OffsetSpan;
+  /** How the notice names a content cause. Value causes are described by their source text. */
+  readonly description?: string;
 }
 
 /**
@@ -65,7 +86,13 @@ function valueIs(element: Element, info: AngularElementInfo, name: string, test:
   const result = resolveAngularAttribute(element, info, name);
   if (result.state === "missing") return fact(false);
   if (result.state === "known") return fact(test(result.value));
-  return fact("unknown", result.spans.map((span) => ({ element, attribute: name, reason: result.reason, span })));
+  return fact("unknown", unresolvedCauses(element, name, result));
+}
+
+function unresolvedCauses(element: Element, attribute: string, result: AttributeResolution): DecisionCause[] {
+  return result.state === "unresolved"
+    ? result.spans.map((span) => ({ element, attribute, reason: result.reason, span }))
+    : [];
 }
 
 const nonBlank = (element: Element, info: AngularElementInfo, name: string) =>
@@ -89,8 +116,9 @@ function info(element: Element, template: AngularTemplate): AngularElementInfo {
 }
 
 /**
- * Whether an anchor has an `href`. A `routerLink` (static, or bound to a
- * non-null literal) is taken as evidence of one, because the Router's
+ * Whether an anchor has an `href`. A `routerLink` (static, or bound to a value
+ * that cannot be nullish: a non-null literal, an array or object literal, or
+ * an interpolation) is taken as evidence of one, because the Router's
  * RouterLink directive writes `href` on anchors. It only adds evidence: it never
  * removes an `href` that the template already provides.
  */
@@ -100,8 +128,8 @@ function anchorHasHref(anchor: Element, details: AngularElementInfo): Fact {
   for (const binding of details.bindings) {
     if (binding.kind !== "property" || binding.name !== "routerLink") continue;
     const { value } = binding;
-    facts.push(value.kind === "literal"
-      ? fact(value.value !== null && value.value !== undefined)
+    facts.push(value.kind === "literal" ? fact(value.value !== null && value.value !== undefined)
+      : value.kind === "expression" && value.nonNullish ? fact(true)
       : fact("unknown", [{ element: anchor, attribute: "routerLink",
         reason: value.kind === "empty" ? "empty-expression" : "expression", span: binding.span }]));
   }
@@ -132,6 +160,154 @@ const hasClickHandler = (element: Element, details: AngularElementInfo) =>
   element.attrs.some(({ name }) => name === "onclick") ||
   details.events.some(({ name, kind, target }) => name === "click" && kind === "regular" && target === null);
 
+interface RuleContext {
+  readonly template: AngularTemplate;
+  /** Projection slots by their nearest rendered ancestor. */
+  readonly slots: ReadonlyMap<Element | null, readonly AngularProjectionSlot[]>;
+  /** Content outlets by their nearest rendered ancestor. */
+  readonly outlets: ReadonlyMap<Element | null, readonly AngularContentOutlet[]>;
+}
+
+const spanOf = ({ startOffset, endOffset }: { startOffset: number; endOffset: number }): OffsetSpan =>
+  ({ start: startOffset, end: endOffset });
+const truncate = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
+
+function contentCause(element: Element, reason: ContentReason, span: OffsetSpan, description: string): Fact {
+  return fact("unknown", [{ element, attribute: "#content", reason, span, description }]);
+}
+
+function stepDescription({ label, expression }: ControlFlowStep): string {
+  const shown = expression === undefined ? "" : truncate(expression.replace(/\s+/g, " ").trim(), 40);
+  if (label.startsWith("@")) return shown ? `${label} (${shown})` : label;
+  if (label.startsWith("*")) return shown ? `${label}="${shown}"` : label;
+  return `<${label}>`;
+}
+
+/**
+ * Content that sits under control flow its rendered parent does not share
+ * (a branch, a loop, a template fragment or an `<ng-content>` fallback) may
+ * render zero times, so it can only make a name possible, never certain.
+ * `ng-container` alone does not affect rendering.
+ */
+function rendered(relativeSteps: readonly ControlFlowStep[], content: Fact, parent: Element): Fact {
+  if (content.value === false) return content;
+  const step = relativeSteps.find(({ kind }) => kind !== "container");
+  if (!step) return content;
+  return combine(and, [contentCause(parent, "conditional-content", step.span, `conditional content (${stepDescription(step)})`), content]);
+}
+
+/** `hidden`, `aria-hidden="true"` or (for images) a presentation role on this node only; ancestors are traversed separately. */
+function ownExclusion(node: Element, details: AngularElementInfo, presentationRole: boolean): Fact {
+  const facts = [presence(node, details, "hidden"), valueIs(node, details, "aria-hidden", isAriaHiddenTrue)];
+  if (presentationRole) facts.push(valueIs(node, details, "role", (value) => /^(none|presentation)$/i.test(value.trim())));
+  return combine(or, facts);
+}
+
+function textMayName(node: TextNode, parent: Element, template: AngularTemplate): Fact {
+  const details = template.textInfo.get(node);
+  if (!details?.dynamic) return fact(node.value.trim() !== "");
+  if (!details.icu) {
+    // Literal text around an interpolation always renders: `Save {{ count }}` cannot be blank.
+    if (details.staticText !== undefined && details.staticText.trim() !== "") return fact(true);
+    if (details.value?.kind === "literal") return fact(String(details.value.value ?? "").trim() !== "");
+  }
+  return fact("unknown", [{ element: parent, attribute: "#text", reason: "dynamic-text", span: spanOf(node.sourceCodeLocation!) }]);
+}
+
+/** Properties whose binding replaces the element's children at runtime. */
+const CONTENT_PROPERTIES = new Set(["textContent", "innerText", "innerHTML", "innerHtml"]);
+
+/** Whether an element's own content (its children, or a binding that replaces them) may supply a name. */
+function contentMayName(element: Element, context: RuleContext): Fact {
+  const details = info(element, context.template);
+  const replacing = details.bindings.filter(({ kind, name }) => kind === "property" && CONTENT_PROPERTIES.has(name));
+  if (replacing.length > 0) {
+    const [only] = replacing;
+    // Plain text from a single string literal is known; markup and everything else is not.
+    if (replacing.length === 1 && (only!.name === "textContent" || only!.name === "innerText") &&
+      only!.value.kind === "literal" && typeof only!.value.value === "string") {
+      return fact(only!.value.value.trim() !== "");
+    }
+    return fact("unknown", replacing.map(({ name, value, span }) => ({
+      element, attribute: name, span,
+      reason: value.kind === "empty" ? "empty-expression" : value.kind === "expression" ? "expression" : "property-literal",
+    })));
+  }
+  const depth = details.controlFlow.length;
+  const facts: Fact[] = [];
+  for (const child of element.childNodes) {
+    if ("tagName" in child) {
+      facts.push(rendered(info(child, context.template).controlFlow.slice(depth), descendantMayName(child, context), element));
+    } else if ("value" in child) {
+      const steps = context.template.textInfo.get(child)?.controlFlow.slice(depth) ?? [];
+      facts.push(rendered(steps, textMayName(child, element, context.template), element));
+    }
+  }
+  for (const slot of context.slots.get(element) ?? []) {
+    const selector = slot.selector === "*" ? "" : ` select="${truncate(slot.selector, 40)}"`;
+    facts.push(contentCause(element, "projected-content", slot.span, `content projected into <ng-content${selector}>`));
+  }
+  for (const outlet of context.outlets.get(element) ?? []) {
+    facts.push(contentCause(element, "outlet-content", outlet.span, "content rendered into <ng-container> by a directive"));
+  }
+  return combine(or, facts);
+}
+
+/** A descendant's contribution to its ancestor's name from content, in the HTML route's order. */
+function descendantMayName(node: Element, context: RuleContext): Fact {
+  if (NON_CONTENT_TAGS.includes(node.tagName)) return fact(false);
+  const details = info(node, context.template);
+  const image = node.namespaceURI === HTML && node.tagName === "img";
+  const hidden = ownExclusion(node, details, image);
+  if (hidden.value === true) return fact(false);
+  let content: Fact;
+  if (node.namespaceURI !== HTML) {
+    // Foreign content (for example an SVG icon) is treated as a possible name, as on the HTML route.
+    content = fact(true);
+  } else if (node.tagName.includes("-")) {
+    content = combine(or, [named(node, details), contentCause(node, "component-content", spanOf(node.sourceCodeLocation!.startTag!),
+      `the content of <${node.tagName}>`)]);
+  } else if (EMBEDDED_CONTENT_TAGS.includes(node.tagName)) {
+    content = fact(true);
+  } else if (image) {
+    const alt = presence(node, details, "alt");
+    const altNonBlank = nonBlank(node, details, "alt");
+    content = combine(or, [named(node, details),
+      fact(imageMayNameContent(alt.value, altNonBlank.value), [...alt.causes, ...altNonBlank.causes])]);
+  } else {
+    content = combine(or, [named(node, details), contentMayName(node, context)]);
+  }
+  return combine(and, [negate(hidden), content]);
+}
+
+/**
+ * Whether a button, link or heading may have a name from its attributes or
+ * content (HTML `mayHaveNameFromContent`). An element without a closing tag, or
+ * with any role, is outside the checked subset and counts as possibly named.
+ */
+function mayHaveName(element: Element, details: AngularElementInfo, context: RuleContext): Fact {
+  if (!element.sourceCodeLocation?.endTag) return fact(true);
+  return combine(or, [named(element, details), presence(element, details, "role"), contentMayName(element, context)]);
+}
+
+/** A wrapping `<label>`, or a `<label for>` that matches the button's `id` (label content is not validated, as on HTML). */
+function buttonLabelled(button: Element, details: AngularElementInfo, context: RuleContext): Fact {
+  for (let parent = button.parentNode; parent && "tagName" in parent; parent = parent.parentNode) {
+    if (parent.tagName === "label") return fact(true);
+  }
+  const id = resolveAngularAttribute(button, details, "id");
+  if (id.state === "missing" || (id.state === "known" && id.value === "")) return fact(false);
+  const facts: Fact[] = [];
+  for (const label of context.template.elements) {
+    if (label.tagName !== "label") continue;
+    const target = resolveAngularAttribute(label, info(label, context.template), "for");
+    if (target.state === "missing") continue;
+    facts.push(id.state === "known" && target.state === "known" ? fact(target.value === id.value)
+      : fact("unknown", [...unresolvedCauses(button, "id", id), ...unresolvedCauses(label, "for", target)]));
+  }
+  return combine(or, facts);
+}
+
 interface AngularRule {
   readonly id: string;
   /**
@@ -144,38 +320,30 @@ interface AngularRule {
   readonly exclusion: ExclusionPolicy;
   readonly applies: (element: Element, details: AngularElementInfo) => boolean;
   /** The verdict before exclusion. */
-  readonly violates: (element: Element, details: AngularElementInfo) => Fact;
+  readonly violates: (element: Element, details: AngularElementInfo, context: RuleContext) => Fact;
   /** The HTML route's finding message; called only for a definite violation. */
   readonly message: (element: Element, details: AngularElementInfo) => string;
 }
 
 const ALL = { hidden: true, ariaHidden: true, presentationRole: true } as const;
 const HIDDEN_ONLY = { hidden: true, ariaHidden: false, presentationRole: false } as const;
+/** Buttons and links are focusable, so a presentation role is ignored; any role already makes their naming uncertain. */
+const FOCUSABLE_NAMED = { hidden: true, ariaHidden: true, presentationRole: false } as const;
 
-/** Adapted rules in evaluation order. Each reuses the HTML route's verdict and message from `detectorCore`. */
+/**
+ * Adapted rules, in the HTML route's per-element order so that findings at
+ * the same position sort identically. Each reuses the HTML route's verdict and
+ * message from `detectorCore`.
+ */
 const RULES: readonly AngularRule[] = [
   {
-    id: "image-text-alternative",
-    exclusion: ALL,
-    applies: (element) => element.tagName === "img",
-    violates: (image, details) => {
-      const alt = presence(image, details, "alt");
-      const name = named(image, details);
-      return fact(imageLacksTextAlternative(alt.value, name.value), [...alt.causes, ...name.causes]);
-    },
-    message: () => IMAGE_TEXT_ALTERNATIVE_MESSAGE,
-  },
-  {
-    id: "iframe-name",
-    // Any role skips the rule, which covers the presentation roles.
-    exclusion: { hidden: true, ariaHidden: true, presentationRole: false },
-    applies: (element) => element.tagName === "iframe",
-    violates: (iframe, details) => {
-      const name = named(iframe, details);
-      const role = presence(iframe, details, "role");
-      return fact(iframeLacksName(name.value, role.value), [...name.causes, ...role.causes]);
-    },
-    message: () => IFRAME_NAME_MESSAGE,
+    id: "aria-hidden-focusable",
+    // The rule targets aria-hidden itself; only a hidden (unrendered) element or subtree is not focusable.
+    exclusion: HIDDEN_ONLY,
+    applies: () => true,
+    violates: (element, details) =>
+      combine(and, [valueIs(element, details, "aria-hidden", isAriaHiddenTrue), focusable(element, details)]),
+    message: () => ARIA_HIDDEN_FOCUSABLE_MESSAGE,
   },
   {
     id: "tabindex-positive",
@@ -190,15 +358,6 @@ const RULES: readonly AngularRule[] = [
     },
   },
   {
-    id: "aria-hidden-focusable",
-    // The rule targets aria-hidden itself; only a hidden (unrendered) element or subtree is not focusable.
-    exclusion: HIDDEN_ONLY,
-    applies: () => true,
-    violates: (element, details) =>
-      combine(and, [valueIs(element, details, "aria-hidden", isAriaHiddenTrue), focusable(element, details)]),
-    message: () => ARIA_HIDDEN_FOCUSABLE_MESSAGE,
-  },
-  {
     id: "clickable-non-interactive",
     // A clickable element without keyboard support is a problem whether or not it is exposed to assistive technology.
     exclusion: HIDDEN_ONLY,
@@ -209,6 +368,52 @@ const RULES: readonly AngularRule[] = [
       return fact(clickableLacksKeyboardSupport(tabIndex.value, role.value), [...tabIndex.causes, ...role.causes]);
     },
     message: (element) => clickableMessage(element.tagName),
+  },
+  {
+    id: "empty-heading",
+    exclusion: ALL,
+    applies: (element) => /^h[1-6]$/.test(element.tagName),
+    violates: (heading, details, context) => negate(mayHaveName(heading, details, context)),
+    message: (heading) => emptyHeadingMessage(heading.tagName),
+  },
+  {
+    id: "image-text-alternative",
+    exclusion: ALL,
+    applies: (element) => element.tagName === "img",
+    violates: (image, details) => {
+      const alt = presence(image, details, "alt");
+      const name = named(image, details);
+      return fact(imageLacksTextAlternative(alt.value, name.value), [...alt.causes, ...name.causes]);
+    },
+    message: () => IMAGE_TEXT_ALTERNATIVE_MESSAGE,
+  },
+  {
+    id: "button-name",
+    exclusion: FOCUSABLE_NAMED,
+    applies: (element) => element.tagName === "button",
+    violates: (button, details, context) =>
+      negate(combine(or, [buttonLabelled(button, details, context), mayHaveName(button, details, context)])),
+    message: () => BUTTON_NAME_MESSAGE,
+  },
+  {
+    id: "link-name",
+    exclusion: FOCUSABLE_NAMED,
+    applies: (element) => element.tagName === "a",
+    violates: (anchor, details, context) =>
+      combine(and, [anchorHasHref(anchor, details), negate(mayHaveName(anchor, details, context))]),
+    message: () => LINK_NAME_MESSAGE,
+  },
+  {
+    id: "iframe-name",
+    // Any role skips the rule, which covers the presentation roles.
+    exclusion: { hidden: true, ariaHidden: true, presentationRole: false },
+    applies: (element) => element.tagName === "iframe",
+    violates: (iframe, details) => {
+      const name = named(iframe, details);
+      const role = presence(iframe, details, "role");
+      return fact(iframeLacksName(name.value, role.value), [...name.causes, ...role.causes]);
+    },
+    message: () => IFRAME_NAME_MESSAGE,
   },
 ];
 
@@ -221,13 +426,19 @@ export const ANGULAR_RULE_IDS: readonly string[] = RULES.map(({ id }) => id);
  * whether it sits in a branch, a loop or a reusable fragment.
  */
 export function evaluateAngularTemplate(template: AngularTemplate): AngularDecision[] {
+  const byParent = <T extends { readonly parent: Element | null }>(items: readonly T[]) => {
+    const map = new Map<Element | null, T[]>();
+    for (const item of items) map.set(item.parent, [...map.get(item.parent) ?? [], item]);
+    return map;
+  };
+  const context: RuleContext = { template, slots: byParent(template.projectionSlots), outlets: byParent(template.contentOutlets) };
   const decisions: AngularDecision[] = [];
   for (const element of template.elements) {
     if (element.namespaceURI !== HTML || !element.sourceCodeLocation?.startTag) continue;
     const details = info(element, template);
     for (const rule of RULES) {
       if (!rule.applies(element, details)) continue;
-      const violation = rule.violates(element, details);
+      const violation = rule.violates(element, details, context);
       if (violation.value === false) continue;
       const { value, causes } = combine(and, [negate(excluded(element, template, rule.exclusion)), violation]);
       if (value === false) continue;
@@ -240,9 +451,9 @@ export function evaluateAngularTemplate(template: AngularTemplate): AngularDecis
 }
 
 function describe(source: string, decision: AngularDecision, cause: DecisionCause): string {
-  const text = source.slice(cause.span.start, cause.span.end).replace(/\s+/g, " ");
-  const shown = text.length > 60 ? `${text.slice(0, 59)}…` : text;
-  return cause.element === decision.element ? shown : `${shown} on <${cause.element.tagName}>`;
+  if (cause.description !== undefined) return cause.description;
+  const shown = truncate(source.slice(cause.span.start, cause.span.end).replace(/\s+/g, " ").trim(), 60);
+  return `the runtime value of ${shown}${cause.element === decision.element ? "" : ` on <${cause.element.tagName}>`}`;
 }
 
 /** Findings for definite violations and one located notice for each undecided rule on an element. */
@@ -269,7 +480,7 @@ export function analyzeAngularTemplate(source: string, fileUri: string, template
     const [first, ...others] = causes.map((cause) => describe(source, decision, cause));
     const more = others.length ? ` and ${others.length} more` : "";
     notices.push({
-      message: `${rule.title} not checked: depends on the runtime value of ${first}${more}.`,
+      message: `${rule.title} not checked: depends on ${first}${more}.`,
       // Where the finding would have been.
       range: toSourceRange(startTag),
     });

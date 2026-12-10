@@ -68,6 +68,7 @@ const DOM_PROPERTIES: ReadonlyMap<string, { readonly kind: ReflectionKind; reado
   // Phase 3 modelled alt and title on every HTML element.
   ["alt", { kind: "string" }],
   ["title", { kind: "string" }],
+  ["id", { kind: "string" }],
   ["hidden", { kind: "boolean" }],
   ["tabIndex", { kind: "integer" }],
   ["type", { kind: "string", tags: new Set(["input", "button"]) }],

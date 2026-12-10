@@ -66,8 +66,9 @@ test('bindings and events keep their kind, expression, source spans and unevalua
   const label = info.bindings[1];
   assert.ok(label.ast instanceof ng.LiteralPrimitive);
   // Values are derived from AST node types only; a blank expression is not a literal empty string.
+  // An interpolation always renders a string, so it can never be nullish.
   assert.deepEqual(info.bindings.map(({ value }) => value), [
-    { kind: 'expression' }, { kind: 'literal', value: 'Hi' }, { kind: 'expression' }, { kind: 'expression' },
+    { kind: 'expression' }, { kind: 'literal', value: 'Hi' }, { kind: 'expression', nonNullish: true }, { kind: 'expression' },
     { kind: 'expression' }, { kind: 'expression' }, { kind: 'expression' },
   ]);
   const blank = parse('<img [alt]="" [title]="\'\'">');
@@ -102,7 +103,10 @@ test('text, interpolation and ICU content are text nodes; dynamic content is mar
   const [greeting] = p.childNodes;
   assert.equal(greeting.nodeName, '#text');
   assert.equal(greeting.value, 'Hello {{ name }}');
-  assert.deepEqual(parsed.textInfo.get(greeting), { dynamic: true, icu: false, expression: 'Hello {{ name }}', controlFlow: [] });
+  assert.deepEqual(parsed.textInfo.get(greeting), {
+    dynamic: true, icu: false, expression: 'Hello {{ name }}', staticText: 'Hello ', value: { kind: 'expression', nonNullish: true },
+    controlFlow: [],
+  });
   assert.deepEqual(parsed.textInfo.get(span.childNodes[0]), { dynamic: true, icu: true, controlFlow: [] });
   assert.equal(b.childNodes[0].value, 'Static & done');
   assert.equal(parsed.textInfo.get(b.childNodes[0]).dynamic, false);
@@ -248,15 +252,15 @@ test('malformed templates return explicit skipped outcomes with the first error 
 });
 
 test('a parsed template is analyzed by the Angular detectors, stays partial, and never falls back to HTML parsing', () => {
-  const source = '<img src="x.png"><button></button>';
-  assert.deepEqual(scanAccessibilityOutcome(source, fileUri).issues.map((issue) => issue.ruleId), ['image-text-alternative', 'button-name']);
+  const source = '<img src="x.png"><table><tr><td>x</td></tr></table>';
+  assert.deepEqual(scanAccessibilityOutcome(source, fileUri).issues.map((issue) => issue.ruleId), ['image-text-alternative', 'table-headers']);
   const outcome = scanAccessibilityOutcome(source, fileUri, { template, angularCompiler: ready });
   assert.equal(outcome.status, 'partial');
-  // Only adapted rules run; button-name is not yet available for Angular templates.
+  // Only adapted rules run; table-headers is not yet available for Angular templates.
   assert.deepEqual(outcome.issues.map((issue) => issue.ruleId), ['image-text-alternative']);
   assert.equal(outcome.reason, 'Angular component template (referenced by templateUrl in demo.component.ts). Static analysis completed for ' +
-    'image-text-alternative, iframe-name, tabindex-positive, aria-hidden-focusable, clickable-non-interactive. ' +
-    'Other checks are not yet available for Angular templates, so coverage is incomplete.');
+    'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, button-name, ' +
+    'link-name, iframe-name. Other checks are not yet available for Angular templates, so coverage is incomplete.');
 });
 
 test('compiler loading, unavailability and internal errors produce explicit outcomes', async () => {
@@ -320,7 +324,7 @@ test('the repository command waits for the compiler so templates are not skipped
   release(ng);
   const result = await running;
   assert.equal(result.outcomes[0].status, 'partial');
-  assert.match(result.outcomes[0].reason, /Static analysis completed for image-text-alternative/);
+  assert.match(result.outcomes[0].reason, /Static analysis completed for aria-hidden-focusable, .*image-text-alternative/);
   assert.deepEqual(result.outcomes[0].issues.map((issue) => issue.ruleId), ['image-text-alternative']);
   assert.deepEqual(messages.error, []);
 });
@@ -344,7 +348,7 @@ test('current-page results recorded while the compiler loads are refreshed once 
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.equal(host.integration.getLatestScan().status, 'partial');
-  assert.match(host.integration.getLatestScan().reason, /Static analysis completed for image-text-alternative/);
+  assert.match(host.integration.getLatestScan().reason, /Static analysis completed for aria-hidden-focusable, .*image-text-alternative/);
   assert.equal(host.integration.getLatestScan().fileUri, fileUri);
   assert.equal(host.results.getSnapshot(other.uri.toString()), undefined);
   assert.deepEqual(host.messages.error, []);

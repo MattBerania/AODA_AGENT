@@ -27,12 +27,14 @@ export type AngularBindingKind = "property" | "attribute" | "class" | "style" | 
  * is evaluated. `literal` is a literal primitive, a signed number literal, or an
  * interpolation whose parts are all literals (rendered as Angular renders it).
  * `empty` is a blank expression such as `[alt]=""`, which is not the literal
- * `[alt]="''"`. Everything else is an `expression` whose value is unknown.
+ * `[alt]="''"`. Everything else is an `expression` whose value is unknown;
+ * `nonNullish` marks array and object literals and interpolations, which can
+ * never evaluate to `null` or `undefined`.
  */
 export type AngularBindingValue =
   | { readonly kind: "literal"; readonly value: string | number | boolean | null | undefined }
   | { readonly kind: "empty" }
-  | { readonly kind: "expression" };
+  | { readonly kind: "expression"; readonly nonNullish?: true };
 
 export interface AngularBinding {
   /** Target name without its prefix: `[attr.aria-label]` is `aria-label`, `[class.on]` is `on`. */
@@ -108,6 +110,10 @@ export interface AngularTextInfo {
   readonly dynamic: boolean;
   readonly icu: boolean;
   readonly expression?: string;
+  /** Interpolated text only: the literal text around the interpolations, which always renders. */
+  readonly staticText?: string;
+  /** Interpolated text only: the whole text's value, as for an interpolated binding. */
+  readonly value?: AngularBindingValue;
   readonly controlFlow: readonly ControlFlowStep[];
 }
 
@@ -121,6 +127,20 @@ export interface AngularLetDeclaration {
 /** An `<ng-content>` slot. Projected content comes from the parent component and is not visible here. */
 export interface AngularProjectionSlot {
   readonly selector: string;
+  readonly span: OffsetSpan;
+  /** Nearest rendered ancestor, or null at the template root. */
+  readonly parent: Element | null;
+  readonly controlFlow: readonly ControlFlowStep[];
+}
+
+/**
+ * An `ng-container` that a directive may fill with content that is not in its
+ * children, such as `*ngTemplateOutlet`, `[ngComponentOutlet]` or another
+ * directive: it has input bindings, or hosts a structural directive other
+ * than `*ngIf` and `*ngFor`. Its rendered content is not visible here.
+ */
+export interface AngularContentOutlet {
+  /** The ng-container's start tag. */
   readonly span: OffsetSpan;
   /** Nearest rendered ancestor, or null at the template root. */
   readonly parent: Element | null;
@@ -147,6 +167,7 @@ export interface AngularTemplate {
   readonly textInfo: WeakMap<TextNode, AngularTextInfo>;
   readonly letDeclarations: readonly AngularLetDeclaration[];
   readonly projectionSlots: readonly AngularProjectionSlot[];
+  readonly contentOutlets: readonly AngularContentOutlet[];
   readonly warnings: readonly AngularParseIssue[];
 }
 
@@ -196,6 +217,7 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
   readonly textInfo = new WeakMap<TextNode, AngularTextInfo>();
   readonly letDeclarations: AngularLetDeclaration[] = [];
   readonly projectionSlots: AngularProjectionSlot[] = [];
+  readonly contentOutlets: AngularContentOutlet[] = [];
   private parent: ParentNode = this.fragment;
   private path: ControlFlowStep[] = [];
   /** Furthest end offset of nodes created in the current element, for implicitly closed elements. */
@@ -266,7 +288,10 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
         return { kind: "literal", value };
       }
     }
-    return { kind: "expression" };
+    const { LiteralArray, LiteralMap, Interpolation } = this.ng;
+    return ast instanceof LiteralArray || ast instanceof LiteralMap || ast instanceof Interpolation
+      ? { kind: "expression", nonNullish: true }
+      : { kind: "expression" };
   }
 
   private markup(
@@ -336,9 +361,19 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
 
   visitElement(element: Ng.TmplAstElement): void {
     if (element.name === "ng-container") {
+      const opening = span(element.startSourceSpan);
+      // A `*directive` on the container is the innermost step and shares its start offset.
+      const host = this.path.at(-1);
+      const structural = host?.id === opening.start && host.construct === "structural-directive";
+      if (element.inputs.length > 0 || structural) {
+        this.contentOutlets.push({
+          span: opening, controlFlow: this.path,
+          parent: this.parent === this.fragment ? null : this.parent as Element,
+        });
+      }
       this.within([{
-        kind: "container", construct: "ng-container", id: element.startSourceSpan.start.offset, label: "ng-container",
-        span: span(element.startSourceSpan),
+        kind: "container", construct: "ng-container", id: opening.start, label: "ng-container",
+        span: opening,
         markup: this.markup(element.attributes, element.inputs, element.outputs, element.references),
       }], element.children);
       return;
@@ -448,8 +483,10 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
   visitBoundText(text: Ng.TmplAstBoundText): void {
     const extent = fullSpan(text.sourceSpan);
     const expression = this.expression(text.value);
+    const ast = text.value instanceof this.ng.ASTWithSource ? text.value.ast : text.value;
     this.text(this.source.slice(extent.start, extent.end), extent, {
       dynamic: true, icu: false, ...(expression !== undefined ? { expression } : {}),
+      ...(ast instanceof this.ng.Interpolation ? { staticText: ast.strings.join(""), value: this.bindingValue(ast) } : {}),
     });
   }
 
@@ -566,6 +603,7 @@ export function parseAngularTemplate(ng: AngularCompiler, source: string, fileUr
       textInfo: adapter.textInfo,
       letDeclarations: adapter.letDeclarations,
       projectionSlots: adapter.projectionSlots,
+      contentOutlets: adapter.contentOutlets,
       warnings,
     },
   };

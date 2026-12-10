@@ -150,11 +150,29 @@ export function isFocusable(tabIndex: number | undefined, native: Tri): Tri {
   return tabIndex !== undefined ? tabIndex >= 0 : native;
 }
 
-export const clickableMessage = (tagName: string) => `Clickable <${tagName}> is missing keyboard support (tabindex/role). `;
-
-/** clickable-non-interactive: a clickable div/span without both a tabindex attribute and a non-blank role. */
+export const clickableMessage = (tagName: string) => `Clickable <${tagName}> is missing keyboard support (tabindex/role). `;/** clickable-non-interactive: a clickable div/span without both a tabindex attribute and a non-blank role. */
 export function clickableLacksKeyboardSupport(hasTabIndex: boolean, hasRole: boolean): boolean;
 export function clickableLacksKeyboardSupport(hasTabIndex: Tri, hasRole: Tri): Tri;
 export function clickableLacksKeyboardSupport(hasTabIndex: Tri, hasRole: Tri): Tri {
   return or(not(hasTabIndex), not(hasRole));
+}
+
+export const BUTTON_NAME_MESSAGE = "Button has no recognized accessible name. ";
+export const LINK_NAME_MESSAGE = "Link has no recognized accessible name. ";
+export const emptyHeadingMessage = (tagName: string) => `Heading <${tagName}> has no discernible text. `;
+
+/** Name-from-content traversal: these subtrees never supply text. */
+export const NON_CONTENT_TAGS: readonly string[] = ["script", "style", "template"];
+/** Embedded content whose contribution to a name is not analyzed; treated as a possible name. */
+export const EMBEDDED_CONTENT_TAGS: readonly string[] = ["input", "select", "textarea", "object", "iframe", "canvas", "audio", "video"];
+
+/**
+ * A descendant image's contribution to a name from content: a missing `alt`
+ * may fall back to a file name (the image rule reports it), so it counts as a
+ * possible name; an empty `alt` contributes nothing.
+ */
+export function imageMayNameContent(altPresent: boolean, altNonBlank: boolean): boolean;
+export function imageMayNameContent(altPresent: Tri, altNonBlank: Tri): Tri;
+export function imageMayNameContent(altPresent: Tri, altNonBlank: Tri): Tri {
+  return or(not(altPresent), altNonBlank);
 }
