@@ -1,7 +1,7 @@
 # OPS AODA Agent: Angular Implementation Progress
 
-**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: steps 4.1 and 4.2 approved with manual verification passed; step 4.3 (`button-name`, `link-name`, `empty-heading`) implemented (2026-12-10) and awaiting review and manual verification.  
-**Current phase:** Phase 4 — Existing detector compatibility (step 4.3 Ready for review)  
+**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: steps 4.1–4.3 approved (4.3 committed as `7e63f29`); step 4.4 (`form-control-name`) implemented (2026-12-10) and awaiting review and manual verification.  
+**Current phase:** Phase 4 — Existing detector compatibility (step 4.4 Ready for review)  
 **Owner:** Matthew  
 **Target:** eApprovals (Angular 18)  
 **Initial milestone:** Thursday, December 10, 2026
@@ -16,7 +16,7 @@ Read alongside [`implementation-plan.md`](implementation-plan.md) and the reposi
 | 1 | Angular template identification | Implemented | Implemented 2026-12-09; accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 410 of 410 at the time (394 existing + 16 new). **Outstanding verification:** no dedicated Phase 1 Extension Development Host check is recorded. See the log entry. |
 | 2 | Angular parsing | Implemented | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 423 of 423 at the time. **Extension Development Host:** Matthew confirmed (2026-12-09) that the compiler loads and `archive.component.html` parsed two elements. **Outstanding verification:** the other Section 8 manual steps, the minimum VS Code 1.95 host and VSIX packaging. See the log entries. |
 | 3 | Dynamic value handling | Implemented | Implemented 2026-12-09 (decisions D1–D9 approved); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 435 of 435 at the time. No extension-visible change, so no Extension Development Host check was needed. See the log entry. |
-| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) Ready for review (2026-12-10): `npm run typecheck` exits 0; `npm test` passes 458 of 458 (451 existing, with intentional expectation updates in 10 of them, + 7 new). **Outstanding:** 4.3 Extension Development Host check (Section 8), not yet performed. See the log entries. |
+| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) approved (committed as `7e63f29`). **Step 4.4** (`form-control-name`) Ready for review (2026-12-10): `npm run typecheck` exits 0; `npm test` passes 461 of 461 (458 existing; the shared coverage-text constant and two reason assertions updated intentionally, and the consistency test extended for the new fixture; + 3 new). **Outstanding:** 4.4 Extension Development Host check (Section 8), not yet performed. See the log entries. |
 | 5 | Scanner integration | Not started | Adapted-rule findings already reach current-page, repository and automatic rescans through the existing paths (decision E1). The remaining Phase 5 scope is not started. |
 | 6 | Testing and validation | Not started | Incremental tests required in all earlier phases |
 
@@ -60,7 +60,7 @@ Allowed status values: Not started, In progress, Blocked, Ready for review, Impl
 | Presence semantics (E4) | **Approved 2026-12-09:** a property binding to a string-reflected attribute (`[alt]="x"`, `alt="{{ x }}"`) makes the attribute present; `[attr.alt]=expr` and a blank `[alt]` are unknown. D3 (the value stays unresolved) is unchanged. |
 | Rule-specific exclusion (E5) | **Approved 2026-12-09:** per-rule `hidden` / `aria-hidden` / presentation-role policy on Angular; HTML keeps its global `isExcluded()`; differences are documented. Implemented in 4.2 (`ExclusionPolicy` in `angularValues.ts`, one policy per rule in `angularDetectors.ts`); the policy table is in `docs/scanner-reference.md`. |
 | Reuse approach (E6) | **Approved 2026-12-09:** shared `detectorCore.ts` plus an Angular runner; the HTML loop is unchanged apart from extracting shared pieces. Supersedes Section 5 item 6 ("extract the detector loop"). |
-| Additional property semantics (E7) | **Approved 2026-12-09.** Implemented in 4.2 where the rules need them, after verification against Angular 18.2.14's DOM schema and `_ATTR_TO_PROP` and the HTML specification's reflection rules: `[tabindex]`/`[tabIndex]` (integer literals), `type` on `input`/`button`, `disabled` on its native elements, `href` on `a`/`area` (presence only), and `routerLink` on anchors (an `href` only). `id`, `for`↔`htmlFor` and `kind` remain for later steps. |
+| Additional property semantics (E7) | **Approved 2026-12-09.** Implemented in 4.2 where the rules need them, after verification against Angular 18.2.14's DOM schema and `_ATTR_TO_PROP` and the HTML specification's reflection rules: `[tabindex]`/`[tabIndex]` (integer literals), `type` on `input`/`button`, `disabled` on its native elements, `href` on `a`/`area` (presence only), and `routerLink` on anchors (an `href` only). `id`, `for`↔`htmlFor` and `kind` remain for later steps. **4.3/4.4 (2026-12-10):** `[id]` (string, every element) and `[for]`/`[htmlFor]` on `label` (`_ATTR_TO_PROP` maps `for` to `htmlFor`; Angular's schema lists `htmlFor` on `label`; `HTMLLabelElement.htmlFor` reflects `for`) are implemented. `kind` remains for 4.5. |
 | Probable-directive heuristic (E8) | **Rejected 2026-12-09.** An attribute containing uppercase letters is not evidence that a directive provides accessibility behaviour. Findings are not suppressed because an element carries a probable directive; directive-input and host-binding limitations are documented instead (`docs/scanner-reference.md`, "Angular detectors"). |
 | Document-level rules on component templates (E9) | **Approved 2026-12-09:** `document-language`, `document-title`, `landmark-main` and `meta-viewport-zoom` are not applicable and not run (to be recorded at 4.8) |
 | Review cadence (E10) | **Approved 2026-12-09:** stop for review after 4.1, 4.3, 4.6 and 4.8 |
@@ -107,7 +107,7 @@ Shared parser coupling for all rules: detectors read parse5 `Element` fields (`t
 | `button-name` | 4.1.2 | Naming attribute, label association, or content (`mayHaveNameFromContent`) | Count `{{ }}` text, `[textContent]`/`[innerHTML]` and ICU content as possible content. Treat bound naming attributes as possible names. Flatten control-flow and `ng-container` children. | Content inside components or projected content is unknown | Requires adaptation | **Supported (Phase 4.3, 2026-12-10).** Shared message with HTML; name from content follows `mayHaveNameFromContent` in three-valued form (see `docs/scanner-reference.md`, "Name from content"). Static and mixed text name; pure interpolation, ICU, custom elements, `<ng-content>`, `ng-container` outlets, `[innerHTML]` and conditional content are undecided. Labels: wrapping `<label>` or `<label for>`↔`id` (`[id]` literals resolve; dynamic `id`/`for` undecided). Exclusion: `hidden`, `aria-hidden` (element/ancestors). Differences: Razor `runat`/`asp-*` only. Tests: `tests/angularDetectors.test.cjs` and the `naming` fixture. |
 | `link-name` | 2.4.4, 4.1.2 | `a[href]` with no possible name | Treat `routerLink`, `[routerLink]`, `[href]` and `[attr.href]` as a link destination. Content handling is the same as `button-name`. | Router directives are inferred by name only | Requires adaptation | **Supported (Phase 4.3, 2026-12-10).** Shared message with HTML; `href` by presence, plus `routerLink` evidence on anchors (static; non-null literal, array/object literal or interpolation binding); a possibly nullish `[routerLink]` or `[attr.href]` is undecided. Content as `button-name`. Exclusion and differences as `button-name`. Tests as above. |
 | `iframe-name` | 4.1.2 | Nonblank `title` or ARIA naming attribute | Resolve `[title]`, `[attr.title]` and `[attr.aria-*]`. A dynamic `aria-hidden` makes the result uncertain. | — | Requires adaptation (attribute resolution only) | **Supported (Phase 4.2, 2026-12-09).** Shared verdict with HTML (naming attributes by resolved value; any `role` by presence skips). Exclusion: `hidden`, `aria-hidden` (element/ancestors); any role. Dynamic names, roles or exclusions that can change the verdict produce notices. Differences: Razor `runat`/`asp-*` only. Tests: `tests/angularDetectors.test.cjs` (finding, clean, notice, control-flow, location, parity) and the `interactions` fixture. |
-| `form-control-name` | 4.1.2 | Label `for`/`id` association, wrapping label, naming attributes, `type` subset | Handle dynamic `[id]`, `[for]`/`[attr.for]`, a bound `[type]` (unknown type means skip), and Material wrappers such as `mat-form-field` (custom elements are already uncertain). | Labels supplied by parent components or directives are invisible | Requires adaptation | Not assessed |
+| `form-control-name` | 4.1.2 | Label `for`/`id` association, wrapping label, naming attributes, `type` subset | Handle dynamic `[id]`, `[for]`/`[attr.for]`, a bound `[type]` (unknown type means skip), and Material wrappers such as `mat-form-field` (custom elements are already uncertain). | Labels supplied by parent components or directives are invisible | Requires adaptation | **Partial (Phase 4.4, 2026-12-10).** Shared supported-type list and message with HTML; three-valued port of `formControlMayHaveName`. Labels via `for`/`id` (static, `[for]`/`[htmlFor]`, `[attr.for]`, `[id]`, `[attr.id]`) or wrapping; unresolved values on either side are undecided. An explicit association is absent across exclusive branches and undecided for a conditional label or a control in a loop. A bound `[type]` is undecided (the Phase 4 plan's notice policy, rather than the Phase 0 "skip"). `mat-form-field` and other custom ancestors are undecided. Angular forms bindings neither name nor suppress. Exclusion: `hidden`, `aria-hidden` (element/ancestors). Differences: Razor `runat`/`asp-*` only. Partial: parent-component and directive labels are invisible. Tests: `tests/angularDetectors.test.cjs` and the `forms` fixture. |
 | `inline-text-contrast` | 1.4.3 | Warning-level review check. It runs only on `.html` URIs whose own file has no `<style>` or `<link rel=stylesheet>` (`hasStylesheet`), and never on `.cshtml` (`tests/inlineContrast.test.cjs` lines 86–87 and 115–120). It reads a `<p>` that has only nonblank text children, no inline-styled ancestor, and a quoted `style` with exactly one hex `color` and one hex `background-color`. It reports ratios below 3:1 at the foreground token. The message reports *declared* values and asks for rendered review. | The adapter must supply the `style` attribute's source location (`sourceCodeLocation.attrs.style`) and raw text. `[style]`, `[style.color]`, `[style.background-color]`, `[attr.style]` and `[ngStyle]` on the paragraph or an ancestor make the result unknown (no finding), matching the existing ancestor-style exclusion. Interpolated text counts as text. | Component and global stylesheets are invisible. Inline declarations override non-`!important` stylesheet rules, so the declared pair is still measurable. Stylesheet `!important`, background images and opacity can change the rendered result, which the existing warning wording already defers to review. | **Requires adaptation (partial; reassessed 2026-12-09).** Static inline declarations stay analyzable. Whether to enable it on the Angular route needs a policy decision (Section 5). The existing file-local stylesheet gate would normally pass, but `.cshtml` is excluded entirely, possibly because layouts supply stylesheets (assumption; the reason is not documented in code). | Not assessed |
 | `document-language` | 3.1.1 | Explicit `<html>` only | None. Component templates do not contain `<html>`, and `index.html` stays on the HTML route. | — | Directly reusable (normally not applicable) | Not assessed |
 | `document-title` | 2.4.2 | Explicit `<head>` only | None. Angular titles come from routing or the Title service. | Cannot verify a runtime title | Directly reusable (normally not applicable) | Not assessed |
@@ -136,7 +136,9 @@ Phase 4.1 (2026-12-09): `image-text-alternative` is Supported on the Angular rou
 
 Phase 4.2 (2026-12-09): `iframe-name`, `tabindex-positive` and `aria-hidden-focusable` are Supported, and `clickable-non-interactive` is Partial.
 
-Phase 4.3 (2026-12-10): `button-name`, `link-name` and `empty-heading` are Supported. Angular compatibility count: **8 of the 14 applicable detectors** adapted (7 Supported, 1 Partial); the 4 document-level detectors are not applicable (E9, recorded at 4.8). The remaining 6 applicable detectors (`form-control-name`, `table-headers`, `media-captions`, `duplicate-id`, `heading-order`, `inline-text-contrast`) are not run on Angular templates yet (Angular status **Not assessed**). Planned statuses for them are in the Phase 4 plan and are not claimed until each step is implemented and tested.
+Phase 4.3 (2026-12-10): `button-name`, `link-name` and `empty-heading` are Supported.
+
+Phase 4.4 (2026-12-10): `form-control-name` is Partial. Angular compatibility count: **9 of the 14 applicable detectors** adapted (7 Supported, 2 Partial); the 4 document-level detectors are not applicable (E9, recorded at 4.8). The remaining 5 applicable detectors (`table-headers`, `media-captions`, `duplicate-id`, `heading-order`, `inline-text-contrast`) are not run on Angular templates yet (Angular status **Not assessed**). Planned statuses for them are in the Phase 4 plan and are not claimed until each step is implemented and tested.
 
 Duplicate IDs and heading-order follow the control-flow rules in plan Section 5.1. Report only what holds in every rendering in which the related elements appear. Exclusive branches are not compared. Independent, repeated and fragment-separated pairs are unknown.
 
@@ -206,7 +208,7 @@ Approved items are recorded in Section 2. The following remain open:
 
 ### Stretch target
 
-- [ ] All statically compatible existing detectors adapted. *(8 of 14 applicable after Phase 4.3.)*
+- [ ] All statically compatible existing detectors adapted. *(9 of 14 applicable after Phase 4.4.)*
 - [ ] Current-file, repository-wide and automatic rescanning integrated.
 - [ ] Angular automated tests established and existing regressions passing.
 - [ ] Initial authorized eApprovals validation performed.
@@ -613,8 +615,97 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
   - Exhaustive branches are undecided.
   - `[for]`/`[htmlFor]` property bindings are undecided until 4.4.
   - Angular fix verification and binding overrides remain recorded for Bradley.
+- **Developer review:** Approved by Matthew and committed as `7e63f29` (2026-12-10).
+- **Next action:** Step 4.4.
+
+### 2026-12-10 — Phase 4.4: `form-control-name`
+
+- **Status:** Ready for review. Manual Extension Development Host verification **not yet performed**. Phase 4 overall: In progress.
+- **Branch / commit:** `Angular_Integration` @ `7e63f29` (Phase 4.3), clean tree before the step. `typecheck` exited 0 and `npm test` passed 458 of 458 before any change. Phase 4.4 changes are uncommitted.
+- **Decisions applied:**
+  - E8 rejected.
+  - Strict D8.
+  - RouterLink non-anchor behaviour deferred.
+  - Three-valued logic and per-rule exclusion.
+  - E7 `for`↔`htmlFor` semantics.
+  - Partial outcomes.
+- **Summary:**
+  - `form-control-name` runs on Angular templates as a three-valued port of the HTML route's `formControlMayHaveName`, in the same order: naming attributes, role, custom-element ancestor, duplicate id, then each label.
+  - **Association:** a label is associated through a matching `for`/`id` or by wrapping without `for`. An unresolved value on either side is undecided; two unresolved values are never assumed to match or to differ.
+  - **Rendering together:** an explicit association is absent across exclusive branches. It is undecided for a conditional label, and for a control in a loop (repeated id).
+  - **Label names:** an associated label names the control when its content may (Phase 4.3 name from content, skipping the control) or when it is hidden (HTML parity).
+  - **Angular forms:** form bindings neither name nor suppress.
+- **Native semantics verified:**
+  - Angular 18.2.14 `_ATTR_TO_PROP` maps `for` to `htmlFor`.
+  - The DOM schema lists `htmlFor` on `label` (a string) and on `output` (a token list, not modelled).
+  - MDN / HTML `dom-label-htmlfor`: `htmlFor` reflects the `for` attribute.
+- **Files changed and why:**
+  - `src/accessibility/detectorCore.ts`: `FORM_CONTROL_NAME_MESSAGE`, `SUPPORTED_INPUT_TYPES`, `isSupportedFormControl()`.
+  - `src/accessibility/scanner.ts`: the HTML route uses them (behaviour-preserving extraction).
+  - `src/accessibility/angularValues.ts`: `htmlFor` string reflection on `label`, the `for`→`htmlFor` alias, and matching `[htmlFor]` to the `for` attribute. This also lets `button-name` label association resolve `[for]`/`[htmlFor]`.
+  - `src/accessibility/angularDetectors.ts`:
+    - the rule;
+    - `supportedControl()`, `divergence()`, `labelAssociated()`, `formControlMayHaveName()`, `isAncestor()`;
+    - name from content accepts an ignored control;
+    - the `repeated-id` content reason.
+  - `tests/angularDetectors.test.cjs`:
+    - 3 new tests: finding/clean/notice tables, control flow and ranges, and static parity;
+    - the shared coverage constant;
+    - a `button-name` `[for]` assertion.
+  - `tests/angularParsing.test.cjs` and `tests/angularTemplates.test.cjs`: reason text; the `forms` fixture's classification, findings and notices.
+  - `tests/fixtures/angular/workspace/src/app/forms/forms.component.html` (new) and README.
+  - **Manual testing isolation:**
+    - `scripts/manual-workspace.cjs` (new) and the `npm run manual:workspace` script in `package.json`;
+    - the `npm: manual:workspace` task in `.vscode/tasks.json`;
+    - the **Run OPS AODA Agent (manual Angular copy)** configuration in `.vscode/launch.json`;
+    - `AGENTS.md`.
+  - `docs/scanner-reference.md`: status, "Form control labels", `[for]`/`[htmlFor]`, exclusion and limitations.
+- **Tests / commands / actual results:**
+  - `npm run typecheck` exited 0.
+  - `npm test` passed 461 of 461 with exit 0.
+  - `npm run manual:workspace` recreated a 29-file copy at `%TEMP%\ops-aoda-manual`; an edited copy was reset by re-running it, and `tests/fixtures` stayed unchanged.
+  - No expectation in `tests/scanner.test.cjs` or `tests/inlineContrast.test.cjs` changed.
+- **Acceptance criteria (step 4.4), each covered by tests:**
+  - **Controls:** unnamed controls; supported and unsupported types; bound types; placeholders.
+  - **Names:** static, literal and dynamic naming attributes.
+  - **Labels:**
+    - explicit, wrapping, mismatched, empty, misdirected (wrapping with another `for`) and empty-`for` labels;
+    - constant and unresolved `[id]`/`[for]`/`[htmlFor]`/`[attr.for]`;
+    - label content from interpolation, a component, hidden content and embedded content;
+    - hidden labels and unresolved label visibility.
+  - **Angular forms:** reactive and template-driven syntax; `mat-form-field`.
+  - **Visibility:** unrelated dynamics; hidden controls and ancestors (D8).
+  - **Control flow:** exclusive, conditional, shared, fragment and repeated relationships; exclusive duplicate ids.
+  - **Ranges and parity:** exact CRLF/surrogate/multi-line ranges; a 27-snippet static corpus identical on both routes (only Razor `runat`/`asp-*` differs).
+  - **Scanning paths:** current-page/repository consistency for the `forms` fixture.
+  - **Remaining:** Section 8 manual check.
+- **Deviations from the approved plan:**
+  - A bound `[type]` is undecided (notice), following the approved Phase 4 plan rather than the Phase 0 matrix's "skip".
+  - The duplicate-id check ignores ids in mutually exclusive branches.
+  - The loop rule (a control's id inside `@for`/`*ngFor`) marks explicit associations undecided, a narrow step towards 4.6 without modelling duplicates generally.
+  - A synthetic fixture and the manual-workspace script were added.
+  - The fixture `forms.component.html` line 8 notice cites two sources, because its unresolved `[id]` could also match the conditional `alias` label.
+- **Self-review:**
+  - **False-positive controls:**
+    - Every runtime-dependent association is undecided.
+    - Exclusive-branch labels are never assumed to coexist; nor are conditional labels.
+    - Custom ancestors are undecided.
+    - A hidden label is possibly naming.
+  - **Remaining false-positive risks:**
+    - Labels in a parent component's template.
+    - Directive-supplied labels or `aria-label`s (E8).
+    - `matInput` without `mat-form-field`.
+  - **False negatives (HTML parity):**
+    - `aria-labelledby` targets and hidden-label content are not validated.
+    - Duplicate ids count as possibly named.
+    - A wrapping label's other embedded controls count as names.
+  - **Expected notices:** `mat-form-field` inputs, `[id]`-bound controls with any `for` label in the template, and dynamic `aria-label`s.
+- **Limitations:**
+  - Labels supplied across components or by directives are not visible.
+  - Repeated ids inside loops are undecided, not reported (4.6 will revisit dynamic/duplicate id coverage).
+  - The manual launch configuration uses `${env:TEMP}` (Windows).
 - **Developer review:** Pending
-- **Next action:** Matthew reviews 4.3 and runs the Section 8 manual check (review gate E10). Step 4.4 (`form-control-name`) must not start without approval.
+- **Next action:** Matthew reviews 4.4 and runs the Section 8 manual check. Step 4.5 (`table-headers`, `media-captions`) must not start without approval.
 
 ### Entry template (copy for future sessions)
 
@@ -635,38 +726,35 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ## 8. Next session
 
-Phase 4.3 is implemented and ready for review (review gate E10). Manual Extension Development Host verification has **not** been performed. Phases 4.1 and 4.2 are approved; Phases 1–3 are implemented, with outstanding verification listed in Section 1.
+Phase 4.4 is implemented and ready for review. Manual Extension Development Host verification has **not** been performed. Phases 4.1–4.3 are approved; Phases 1–3 are implemented, with outstanding verification listed in Section 1.
 
 1. Review:
-   - `contentMayName()`, `descendantMayName()`, `rendered()`, `mayHaveName()` and `buttonLabelled()` in `src/accessibility/angularDetectors.ts`
-   - `contentOutlets`, `staticText` and `nonNullish` in `src/accessibility/angular.ts`
-   - the 4.3 tests in `tests/angularDetectors.test.cjs`
-2. **Manual Phase 4.3 check (Extension Development Host).** Press F5 with **Run OPS AODA Agent** and wait for the compiler to load.
-   - Open `fixtures/angular/workspace/src/app/naming/naming.component.html` and run **OPS AODA: Scan Current Page**.
-     - Expect "partial scan. 4 findings", with a reason listing the eight checks and ending "5 checks depend on runtime values and were not decided."
-     - Expect these Problems entries:
-       - **Empty Heading** on line 2 (`<h2>`)
-       - **Button Accessible Name** on line 4 (`<button type="button" (click)="close()">`)
-       - **Link Accessible Name** on line 7 (`<a routerLink="/help">`)
-       - **Link Accessible Name** on line 9 (`<a routerLink="/home">`)
-     - Expect no entry for lines 3 (`{{ title }}`), 5 (`<mat-icon>`), 6 (`Save {{ count }}`), 8 (`[routerLink]` with text), 10 (bound `[alt]`), 11 (`@if`/`@else`) and 12 (`[hidden]="collapsed"`).
-   - Automatic rescans, one edit at a time, undoing each (Ctrl+Z) before the next:
-     - Line 2: `<h2></h2>` → `<h2>Naming</h2>`. Expect the line-2 entry to disappear.
-     - Line 3: `{{ title }}` → `Title {{ title }}`. Expect no entry, and "4 checks depend…".
-     - Line 4: add `aria-label="Close"` to the button. Expect the line-4 entry to disappear.
-     - Line 5: `<mat-icon>close</mat-icon>` → `<span class="icon"></span>`. Expect a new **Button Accessible Name** entry on line 5 and "4 checks depend…".
-     - Line 7: `routerLink="/help"` → `[routerLink]="helpLink"`. Expect the line-7 entry to disappear and "6 checks depend…".
-     - Line 9: `alt=""` → `alt="Home"`. Expect the line-9 entry to disappear.
-     - Line 12: `[hidden]="collapsed"` → `hidden`. Expect no entry and "4 checks depend…".
-   - **After the edits, confirm the fixture is unchanged** (`git diff -- tests/fixtures` shows nothing). The 4.2 fixture was committed with its manual edits.
-   - Regression checks:
-     - `interactions.component.html`: still 4 findings.
-     - `gallery.component.html`: still 1 image finding.
-     - `src/assets/help.html`: still `analyzed` on the HTML route.
-   - Run **OPS AODA: Scan Repository**. Expect:
-     - Angular templates counted as partial, and no failures
-     - the naming, interactions and gallery findings in Problems
-     - `legacy/contact.cshtml` still 4 findings
-   - Record the results in Section 1 and the 4.3 log entry.
-3. Before step 4.4 (`form-control-name`): `for`↔`htmlFor` property semantics (E7) are needed for label association. Before step 4.6: revisit silent handling of dynamic IDs.
+   - `formControlMayHaveName()`, `labelAssociated()`, `divergence()` and `supportedControl()` in `src/accessibility/angularDetectors.ts`
+   - `htmlFor` handling in `src/accessibility/angularValues.ts`
+   - the 4.4 tests in `tests/angularDetectors.test.cjs`
+2. **Manual Phase 4.4 check (Extension Development Host).**
+   - Select **Run OPS AODA Agent (manual Angular copy)** and press F5. It builds, recreates `%TEMP%\ops-aoda-manual` (copies of `fixtures/angular/workspace` and `fixtures/legacy`) and opens it. Wait for the compiler to load. Edit only this copy.
+   - Open `workspace/src/app/forms/forms.component.html` and run **OPS AODA: Scan Current Page**.
+     - Expect "partial scan. 3 findings", with a reason listing nine checks and ending "4 checks depend on runtime values and were not decided."
+     - Expect **Form Control Accessible Name** entries on:
+       - line 2 (`<input type="text" formControlName="nickname">`)
+       - line 7 (`<input id="town" …>`: its label says `for="city"`)
+       - line 10 (`<select formControlName="province">`)
+     - Expect no entry on lines 4 (labelled `email`), 5 (wrapped `phone`), 12 (hidden input), or on the undecided lines 8 (`[id]="countryId"`), 9 (`mat-form-field`), 11 (bound `aria-label`) and 14 (conditional `alias` label).
+   - Automatic rescans, one edit at a time, undoing each:
+     - Line 2: add `aria-label="Nickname"`. Expect the line-2 entry to disappear.
+     - Line 6: change `for="city"` to `for="town"`. Expect the line-7 entry to disappear.
+     - Line 4: change `id="email"` to `id="mail"`. Expect a new entry on line 4 ("partial scan. 4 findings").
+     - Line 8: change `[id]="countryId"` to `id="country"`. Expect no entry and "3 checks depend…".
+     - Line 13: remove the `@if (showAlias) {` wrapper and its closing `}`, leaving the label. Expect no entry and "3 checks depend…".
+     - Line 13: change the `@if` to `@if (showAlias) { <label for="alias">Alias</label> } @else { <input id="alias"> }` and delete line 14. Expect a new entry on that line 13 `@else` input (the label never renders with it), 4 findings and "3 checks depend…".
+   - Regression checks in the same window:
+     - `workspace/src/app/naming/naming.component.html`: 4 findings.
+     - `interactions.component.html`: 4 findings.
+     - `gallery.component.html`: 1 finding.
+     - `workspace/src/assets/help.html`: `analyzed`.
+     - **OPS AODA: Scan Repository**: no failures; `legacy/contact.cshtml` 4 findings.
+   - To restore the copy, relaunch the configuration or run `npm run manual:workspace`. Confirm `git status` shows no changes under `tests/fixtures`.
+   - Record the results in Section 1 and the 4.4 log entry.
+3. Before step 4.6: revisit dynamic and repeated ID coverage (`duplicate-id`, and the 4.4 loop rule).
 4. Raise the Section 5 Bradley coordination items before Phase 5.

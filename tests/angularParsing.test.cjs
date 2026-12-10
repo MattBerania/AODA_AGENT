@@ -260,7 +260,7 @@ test('a parsed template is analyzed by the Angular detectors, stays partial, and
   assert.deepEqual(outcome.issues.map((issue) => issue.ruleId), ['image-text-alternative']);
   assert.equal(outcome.reason, 'Angular component template (referenced by templateUrl in demo.component.ts). Static analysis completed for ' +
     'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, button-name, ' +
-    'link-name, iframe-name. Other checks are not yet available for Angular templates, so coverage is incomplete.');
+    'link-name, iframe-name, form-control-name. Other checks are not yet available for Angular templates, so coverage is incomplete.');
 });
 
 test('compiler loading, unavailability and internal errors produce explicit outcomes', async () => {

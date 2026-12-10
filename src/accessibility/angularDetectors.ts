@@ -9,9 +9,10 @@ import {
 } from "./angularValues";
 import {
   and, ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage,
-  createIssueCollector, EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, IFRAME_NAME_MESSAGE, iframeLacksName,
-  IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable,
-  isNativelyFocusable, isPositiveTabIndex, LINK_NAME_MESSAGE, NAMING_ATTRIBUTES, NON_CONTENT_TAGS, not, or,
+  createIssueCollector, EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, FORM_CONTROL_NAME_MESSAGE, IFRAME_NAME_MESSAGE,
+  iframeLacksName, IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue,
+  isFocusable, isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl, LINK_NAME_MESSAGE, NAMING_ATTRIBUTES,
+  NON_CONTENT_TAGS, not, or,
   parseTabIndex, positiveTabIndexMessage, toSourceRange, type Tri,
 } from "./detectorCore";
 import { getRule } from "./rules";
@@ -31,6 +32,8 @@ export type ContentReason =
   | "component-content"
   /** An `ng-container` that a directive may fill, such as `*ngTemplateOutlet`. */
   | "outlet-content"
+  /** An id rendered once per repetition, so a `for` reference cannot reach every copy. */
+  | "repeated-id"
   /** Content under control flow that may render zero times. */
   | "conditional-content";
 
@@ -217,8 +220,8 @@ function textMayName(node: TextNode, parent: Element, template: AngularTemplate)
 /** Properties whose binding replaces the element's children at runtime. */
 const CONTENT_PROPERTIES = new Set(["textContent", "innerText", "innerHTML", "innerHtml"]);
 
-/** Whether an element's own content (its children, or a binding that replaces them) may supply a name. */
-function contentMayName(element: Element, context: RuleContext): Fact {
+/** Whether an element's own content (its children, or a binding that replaces them) may supply a name. `ignored` is skipped, as a labelled control is. */
+function contentMayName(element: Element, context: RuleContext, ignored?: Element): Fact {
   const details = info(element, context.template);
   const replacing = details.bindings.filter(({ kind, name }) => kind === "property" && CONTENT_PROPERTIES.has(name));
   if (replacing.length > 0) {
@@ -237,7 +240,9 @@ function contentMayName(element: Element, context: RuleContext): Fact {
   const facts: Fact[] = [];
   for (const child of element.childNodes) {
     if ("tagName" in child) {
-      facts.push(rendered(info(child, context.template).controlFlow.slice(depth), descendantMayName(child, context), element));
+      // A field's value and options are not text supplied by its label.
+      if (child === ignored) continue;
+      facts.push(rendered(info(child, context.template).controlFlow.slice(depth), descendantMayName(child, context, ignored), element));
     } else if ("value" in child) {
       const steps = context.template.textInfo.get(child)?.controlFlow.slice(depth) ?? [];
       facts.push(rendered(steps, textMayName(child, element, context.template), element));
@@ -254,7 +259,7 @@ function contentMayName(element: Element, context: RuleContext): Fact {
 }
 
 /** A descendant's contribution to its ancestor's name from content, in the HTML route's order. */
-function descendantMayName(node: Element, context: RuleContext): Fact {
+function descendantMayName(node: Element, context: RuleContext, ignored?: Element): Fact {
   if (NON_CONTENT_TAGS.includes(node.tagName)) return fact(false);
   const details = info(node, context.template);
   const image = node.namespaceURI === HTML && node.tagName === "img";
@@ -275,19 +280,128 @@ function descendantMayName(node: Element, context: RuleContext): Fact {
     content = combine(or, [named(node, details),
       fact(imageMayNameContent(alt.value, altNonBlank.value), [...alt.causes, ...altNonBlank.causes])]);
   } else {
-    content = combine(or, [named(node, details), contentMayName(node, context)]);
+    content = combine(or, [named(node, details), contentMayName(node, context, ignored)]);
   }
   return combine(and, [negate(hidden), content]);
 }
 
 /**
- * Whether a button, link or heading may have a name from its attributes or
- * content (HTML `mayHaveNameFromContent`). An element without a closing tag, or
- * with any role, is outside the checked subset and counts as possibly named.
+ * Whether a button, link, heading or label may have a name from its attributes
+ * or content (HTML `mayHaveNameFromContent`). An element without a closing tag,
+ * or with any role, is outside the checked subset and counts as possibly named.
  */
-function mayHaveName(element: Element, details: AngularElementInfo, context: RuleContext): Fact {
+function mayHaveName(element: Element, details: AngularElementInfo, context: RuleContext, ignored?: Element): Fact {
   if (!element.sourceCodeLocation?.endTag) return fact(true);
-  return combine(or, [named(element, details), presence(element, details, "role"), contentMayName(element, context)]);
+  return combine(or, [named(element, details), presence(element, details, "role"), contentMayName(element, context, ignored)]);
+}
+
+const isAncestor = (ancestor: Element, node: Element) => {
+  for (let parent = node.parentNode; parent && "tagName" in parent; parent = parent.parentNode) {
+    if (parent === ancestor) return true;
+  }
+  return false;
+};
+
+/**
+ * Where two elements' control-flow paths diverge. Paths share step objects up
+ * to that point. The elements are mutually exclusive only when they sit in
+ * different branches of the same exclusive group.
+ */
+function divergence(a: readonly ControlFlowStep[], b: readonly ControlFlowStep[]) {
+  let index = 0;
+  while (index < a.length && index < b.length && a[index] === b[index]) index++;
+  const [x, y] = [a[index], b[index]];
+  const exclusive = x?.kind === "exclusive" && y?.kind === "exclusive" && x.id === y.id && x.branch !== y.branch;
+  return { exclusive, onlyA: a.slice(index), onlyB: b.slice(index) };
+}
+
+/** form-control-name applies to selects, textareas and supported input types; an unresolved input type is undecided. */
+function supportedControl(control: Element, details: AngularElementInfo): Fact {
+  if (control.tagName !== "input") return fact(isSupportedFormControl(control.tagName, undefined));
+  const type = resolveAngularAttribute(control, details, "type");
+  if (type.state === "unresolved") return fact("unknown", unresolvedCauses(control, "type", type));
+  return fact(isSupportedFormControl("input", type.state === "known" ? type.value : undefined));
+}
+
+const LABEL_EXCLUSION = { hidden: true, ariaHidden: true, presentationRole: false } as const;
+
+/**
+ * Whether a label is associated with the control: a matching `for`/`id`, or a
+ * wrapping label without `for`. Unresolved values on either side are undecided;
+ * two unresolved values are never assumed to match or to differ.
+ */
+function labelAssociated(
+  label: Element, labelDetails: AngularElementInfo, control: Element, controlDetails: AngularElementInfo,
+  id: AttributeResolution,
+): Fact {
+  const wrapping = isAncestor(label, control);
+  const target = resolveAngularAttribute(label, labelDetails, "for");
+  if (target.state === "missing") return fact(wrapping);
+  const noId = id.state === "missing" || (id.state === "known" && id.value === "");
+  let associated: Fact;
+  if (target.state === "known" && id.state !== "unresolved") {
+    associated = fact(!noId && target.value === (id.state === "known" ? id.value : undefined));
+  } else if (target.state === "known" ? target.value === "" : noId && !wrapping) {
+    // An empty `for` never matches; an unresolved `for` needs an id (or, on a wrapping label, may be removed).
+    associated = fact(false);
+  } else {
+    associated = fact("unknown", [...unresolvedCauses(label, "for", target), ...unresolvedCauses(control, "id", id)]);
+  }
+  if (wrapping || associated.value === false) return associated;
+
+  // An explicit association needs the label and the control to render together.
+  const { exclusive, onlyB: labelOnly } = divergence(controlDetails.controlFlow, labelDetails.controlFlow);
+  if (exclusive) return fact(false);
+  const facts = [associated];
+  const conditional = labelOnly.find(({ kind }) => kind !== "container");
+  if (conditional) {
+    facts.push(contentCause(label, "conditional-content", conditional.span, `a conditional label (${stepDescription(conditional)})`));
+  }
+  // Each repetition renders the same id, and a `for` reference finds only the first.
+  const repeated = controlDetails.controlFlow.find(({ kind }) => kind === "repeated");
+  if (repeated) {
+    facts.push(contentCause(control, "repeated-id", repeated.span, `an id repeated by ${stepDescription(repeated)}`));
+  }
+  return combine(and, facts);
+}
+
+/**
+ * HTML `formControlMayHaveName`: naming attributes, a role, a custom-element
+ * ancestor (such as `mat-form-field`) that may supply a label, a duplicate id,
+ * or an associated label whose content may supply a name. Angular form
+ * bindings (`formControlName`, `[formControl]`, `[(ngModel)]`, `[formGroup]`)
+ * never supply or suppress a name.
+ */
+function formControlMayHaveName(control: Element, details: AngularElementInfo, context: RuleContext): Fact {
+  const facts: Fact[] = [named(control, details), presence(control, details, "role")];
+  for (let parent = control.parentNode; parent && "tagName" in parent; parent = parent.parentNode) {
+    if (!parent.tagName.includes("-")) continue;
+    facts.push(contentCause(parent, "component-content", spanOf(parent.sourceCodeLocation!.startTag!),
+      `a label that <${parent.tagName}> may provide`));
+    break;
+  }
+
+  const id = resolveAngularAttribute(control, details, "id");
+  // Duplicate ids that can render together prevent a definite association (HTML parity: possibly named).
+  if (id.state === "known" && id.value !== "" && context.template.elements.some((other) => {
+    if (other === control) return false;
+    const otherDetails = info(other, context.template);
+    const otherId = resolveAngularAttribute(other, otherDetails, "id");
+    return otherId.state === "known" && otherId.value === id.value &&
+      !divergence(details.controlFlow, otherDetails.controlFlow).exclusive;
+  })) facts.push(fact(true));
+
+  for (const label of context.template.elements) {
+    if (label.tagName !== "label") continue;
+    const labelDetails = info(label, context.template);
+    const associated = labelAssociated(label, labelDetails, control, details, id);
+    if (associated.value === false) continue;
+    // A hidden label is conservatively treated as possibly naming the control, as on HTML.
+    const labelNames = combine(or, [excluded(label, context.template, LABEL_EXCLUSION),
+      mayHaveName(label, labelDetails, context, control)]);
+    facts.push(combine(and, [associated, labelNames]));
+  }
+  return combine(or, facts);
 }
 
 /** A wrapping `<label>`, or a `<label for>` that matches the button's `id` (label content is not validated, as on HTML). */
@@ -414,6 +528,18 @@ const RULES: readonly AngularRule[] = [
       return fact(iframeLacksName(name.value, role.value), [...name.causes, ...role.causes]);
     },
     message: () => IFRAME_NAME_MESSAGE,
+  },
+  {
+    id: "form-control-name",
+    // Form controls are focusable; any role already makes their naming uncertain (HTML parity).
+    exclusion: FOCUSABLE_NAMED,
+    applies: (element) => ["input", "select", "textarea"].includes(element.tagName),
+    violates: (control, details, context) => {
+      const supported = supportedControl(control, details);
+      if (supported.value === false) return supported;
+      return combine(and, [supported, negate(formControlMayHaveName(control, details, context))]);
+    },
+    message: () => FORM_CONTROL_NAME_MESSAGE,
   },
 ];
 

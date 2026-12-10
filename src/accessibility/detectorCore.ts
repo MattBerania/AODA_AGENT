@@ -176,3 +176,14 @@ export function imageMayNameContent(altPresent: Tri, altNonBlank: Tri): Tri;
 export function imageMayNameContent(altPresent: Tri, altNonBlank: Tri): Tri {
   return or(not(altPresent), altNonBlank);
 }
+export const FORM_CONTROL_NAME_MESSAGE = "Form control has no recognized label or naming attribute. ";
+
+/** Input types checked by form-control-name. Button-like inputs have different naming rules. */
+export const SUPPORTED_INPUT_TYPES: readonly string[] = ["", "text", "password", "email", "search", "tel", "url", "number",
+  "checkbox", "radio", "file", "range", "color", "date", "datetime-local", "month", "time", "week"];
+
+/** form-control-name applies to select, textarea and supported inputs. A missing input type is "text"; the value is lowercased, not trimmed. */
+export function isSupportedFormControl(tagName: string, type: string | undefined): boolean {
+  if (tagName === "select" || tagName === "textarea") return true;
+  return tagName === "input" && SUPPORTED_INPUT_TYPES.includes(type?.toLowerCase() ?? "text");
+}

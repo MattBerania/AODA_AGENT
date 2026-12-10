@@ -250,6 +250,7 @@ Names match case-insensitively on HTML elements and exactly on SVG and MathML.
 | `[attr.alt]` literal / `null` or `undefined` | Known as `String(value)` / missing |
 | `[alt]` or `[title]` literal string, number or boolean | Known |
 | `[id]` literal string, number or boolean (every HTML element) | Known; `null`/`undefined` are unresolved |
+| `[for]` or `[htmlFor]` on `label`; literal string, number or boolean | Known as the `for` attribute; `null`/`undefined` are unresolved |
 | `[alt]` or `[title]` bound to `null` or `undefined` | Unresolved (`property-literal`) |
 | `[tabindex]` or `[tabIndex]` integer literal, or integer string such as `'07'` (int32 range) | Known as the integer the `tabIndex` setter writes (`"7"`) |
 | `[tabIndex]` other literals (`1.5`, `true`, `null`, `'abc'`) | Unresolved (`property-literal`) |
@@ -269,8 +270,10 @@ flow does not change values.
 
 Native property semantics are modelled only where both Angular and the HTML
 specification fix the result. Angular binds `[tabindex]` to the DOM `tabIndex`
-property (`DomElementSchemaRegistry` `_ATTR_TO_PROP`), and its DOM schema
-limits `disabled`, `type` and `href` to the elements listed above. The HTML
+property and `[for]` to `htmlFor` (`DomElementSchemaRegistry` `_ATTR_TO_PROP`),
+and its DOM schema limits `disabled`, `type`, `href` and `htmlFor` to the
+elements listed above. `HTMLLabelElement.htmlFor` reflects the `for`
+attribute; `HTMLOutputElement.htmlFor` is a token list and is not modelled. The HTML
 specification's reflection rules (Common DOM interfaces, "Reflecting content
 attributes in IDL attributes") say that `DOMString` and `long` setters always
 write the attribute, a `long` as an integer string, and boolean setters add
@@ -367,6 +370,7 @@ unavailable compiler and internal errors keep their earlier outcomes.
 | `empty-heading` | Supported (Phase 4.3) | Same verdict and message as HTML: an `h1`–`h6` with no possible name from its naming attributes or content (see "Name from content"). Any `role` or a missing closing tag makes the heading possibly named, as on HTML. |
 | `button-name` | Supported (Phase 4.3) | Same verdict and message as HTML: no possible name from naming attributes, content, a wrapping `<label>`, or a `<label for>` matching the button's `id` (label content is not validated, as on HTML). A dynamic `id` or `for` that may associate a label is undecided. |
 | `link-name` | Supported (Phase 4.3) | Same verdict and message as HTML for an anchor with an `href` (presence, or `routerLink` evidence as for `aria-hidden-focusable`) and no possible name. A bound `routerLink` that may be nullish makes the `href` undecided. |
+| `form-control-name` | Partial (Phase 4.4) | Same verdict and message as HTML for `select`, `textarea` and supported `input` types (a missing type is `text`; the type is lowercased, not trimmed; an unresolved `[type]` is undecided). A control is possibly named by a naming attribute, any `role`, a custom-element ancestor such as `mat-form-field` (undecided: the component may supply a label), a duplicate `id` that can render with it, or an associated label whose content may name it (see "Form control labels"). Partial because labels supplied by parent components or directives are not visible. |
 | All other rules | Not yet available | Not run on Angular templates. Ordinary HTML and CSHTML still run them. |
 
 Every rule is checked once per source element in every branch, loop and
@@ -396,6 +400,31 @@ Notices name the deciding source, for example `depends on the runtime value of
 projected into <ng-content>` or `depends on conditional content (@if
 (saving)) and 1 more`.
 
+**Form control labels** (`form-control-name`) follow the HTML route's
+`formControlMayHaveName`. A label is associated with a control when:
+
+- its `for` matches the control's non-empty `id` (static, `[for]`/`[htmlFor]`,
+  `[attr.for]`, `[id]`, `[attr.id]`), or
+- it wraps the control and has no `for`.
+
+An unresolved `for` or `id` is undecided while the other side could match. Two
+unresolved values are never assumed to match or to differ. An explicit
+(`for`/`id`) association also needs the label and control to render together:
+
+| Relationship | Association |
+| --- | --- |
+| Different branches of one exclusive group (`@if`/`@else`, `@switch`) | None: they never render together |
+| The label is under control flow the control does not share (`@if`, `*ngIf`, `ng-template`, …) | Undecided: `a conditional label (@if (x))` |
+| The control is under a loop (`@for`, `*ngFor`) | Undecided: `an id repeated by @for (items)`, because every repetition renders the same id |
+| The control alone is conditional, or both share the same control flow | As resolved |
+
+An associated label names the control when its content may supply a name
+(name from content, skipping the control itself) or when it is hidden
+(conservatively possibly named, as on HTML). Angular form bindings
+(`formControlName`, `[formControl]`, `[(ngModel)]`, `[formGroup]`) neither
+supply nor suppress a name, and a placeholder is not a name. Custom form
+components are not checked; only native controls are.
+
 **Per-rule exclusion policy.** The HTML route skips an element for most rules
 when `hidden` or `aria-hidden="true"` is on it or an ancestor, or when it has a
 presentation role. On Angular templates each rule honours only the mechanisms
@@ -411,7 +440,7 @@ the focus order, and a presentation role is ignored on focusable elements.
 | `aria-hidden-focusable` | Excludes | (the rule's subject: the element's own value) | Does not exclude |
 | `clickable-non-interactive` | Excludes | Does not exclude | Does not exclude |
 | `empty-heading` | Excludes | Excludes | Excludes (any role already makes it possibly named) |
-| `button-name`, `link-name` | Excludes | Excludes | Does not exclude: ignored on focusable elements (any role already makes them possibly named) |
+| `button-name`, `link-name`, `form-control-name` | Excludes | Excludes | Does not exclude: ignored on focusable elements (any role already makes them possibly named) |
 
 An unresolved exclusion value (for example `[hidden]="collapsed"` on an
 ancestor) produces a notice only when the rest of the verdict is a violation.
@@ -443,8 +472,10 @@ Limitations:
 - Content in an exhaustive set of branches (for example `@if { Saving }
   @else { Save }`) is undecided, even though one branch always renders.
 - Label association for `button-name` ignores control flow and label
-  visibility, as on the HTML route, and `[for]`/`[htmlFor]` property bindings
-  are undecided.
+  visibility, as on the HTML route.
+- `form-control-name` cannot see labels in a parent component's template or
+  labels supplied by directives, so a control labelled that way is reported.
+  `aria-labelledby` targets are not validated, as on the HTML route.
 - Presence is not quality: `[alt]="null"` renders `alt="null"` and passes,
   as any static `alt` value does on the HTML route.
 - Notices are stored in the scan snapshot. The sidebar shows the `reason`,

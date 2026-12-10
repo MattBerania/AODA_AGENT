@@ -6,7 +6,7 @@ const { getRule } = require('../dist/accessibility/rules.js');
 const fileUri = 'file:///repo/workspace/src/app/demo.component.html';
 const template = { kind: 'angular', evidence: 'templateUrl', source: '/repo/workspace/src/app/demo.component.ts' };
 const CHECKS = 'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, ' +
-  'button-name, link-name, iframe-name';
+  'button-name, link-name, iframe-name, form-control-name';
 const ADAPTED = CHECKS.split(', ');
 const COVERAGE = `Angular templates are currently checked for ${CHECKS} only. Other checks are not yet available for Angular templates.`;
 let ready;
@@ -828,4 +828,166 @@ test('static markup gives the same Phase 4.3 findings on both routes', () => {
   const source = '<div runat="server"><button></button></div>';
   assert.deepEqual(named(scanHtml(source)), []);
   assert.deepEqual(named(scan(source)).map(({ ruleId }) => ruleId), ['button-name']);
+});
+
+test('form-control-name: names, labels, types and Angular forms syntax', () => {
+  check('form-control-name', 'input', {
+    finding: [
+      '<input>',
+      '<input type="text">',
+      '<input type="EMAIL">',
+      '<input type="">',
+      '<input type="checkbox">',
+      '<input disabled>',
+      ['<select><option>One</option></select>', 'select'],
+      ['<textarea>Notes</textarea>', 'textarea'],
+      // A placeholder is not a name.
+      '<input placeholder="Name">',
+      '<input aria-label=" ">',
+      '<input [attr.aria-label]="null">',
+      '<input [attr.aria-label]="\'\'">',
+      '<input [type]="\'email\'">',
+      '<input [attr.type]="\'text\'">',
+      '<input [attr.type]="null">',
+      // Mismatched, absent, empty or misdirected labels.
+      '<label for="first">First</label><input id="last">',
+      '<label>Name</label><input>',
+      '<label for="n"></label><input id="n">',
+      '<label for="n"><span aria-hidden="true">Name</span></label><input id="n">',
+      '<label for="other">Name <input id="n"></label>',
+      '<label><input></label>',
+      '<label for="">Name</label><input id="">',
+      '<label [for]="\'a\'">A</label><input [id]="\'b\'">',
+      '<label [htmlFor]="\'a\'">A</label><input id="b">',
+      // A label in a mutually exclusive branch never renders with the control.
+      '@if (a) { <label for="n">Name</label> } @else { <input id="n"> }',
+      // Angular form bindings never supply a name, and unrelated dynamics never suppress the finding.
+      '<form [formGroup]="form"><input formControlName="email"></form>',
+      '<input [formControl]="email">',
+      '<input [(ngModel)]="name" name="name">',
+      '<input matInput formControlName="x" [class.error]="invalid" (blur)="touch()" [attr.data-id]="id">',
+      '<div aria-hidden="false"><input></div>',
+    ],
+    clean: [
+      '<input type="hidden">',
+      '<input type="submit">',
+      '<input type="button">',
+      '<input type="image">',
+      // The type is lowercased but not trimmed (HTML parity).
+      '<input type=" text ">',
+      '<input [type]="\'hidden\'">',
+      '<input aria-label="Name">',
+      '<input [attr.aria-label]="\'Name\'">',
+      '<input aria-labelledby="name-heading">',
+      '<input title="Name">',
+      '<input [title]="\'Name\'">',
+      '<label for="n">Name</label><input id="n">',
+      '<input id="n"><label for="n">Name</label>',
+      '<label>Name <input></label>',
+      '<label><span>Name</span><input></label>',
+      // [for] binds htmlFor, which reflects the for attribute.
+      '<label [for]="\'n\'">Name</label><input id="n">',
+      '<label [htmlFor]="\'n\'">Name</label><input [id]="\'n\'">',
+      '<label [attr.for]="\'n\'">Name</label><input [attr.id]="\'n\'">',
+      // HTML parity: a naming attribute on the label, a hidden label and embedded content count as possible names.
+      '<label for="n" aria-label="Name"></label><input id="n">',
+      '<label for="n" hidden>Name</label><input id="n">',
+      '<label for="n"><img src="i.png" alt="Name"></label><input id="n">',
+      '<label for="n">{{ \'Name\' }}</label><input id="n">',
+      '<label for="n">Name {{ suffix }}</label><input id="n">',
+      // A label outside the control's control flow renders whenever the control does.
+      '<label for="n">Name</label> @if (x) { <input id="n"> }',
+      '@if (x) { <label for="n">Name</label><input id="n"> }',
+      '<ng-template #tpl><label for="n">Name</label><input id="n"></ng-template>',
+      '<input role="combobox">',
+      '<input hidden>',
+      '<div hidden><input></div>',
+      '<input aria-hidden="true">',
+      '<section aria-hidden="true"><select></select></section>',
+      // Duplicate ids that can render together prevent a definite association (HTML parity).
+      '<input id="d"><span id="d"></span>',
+    ],
+    notice: [
+      ['<input [attr.aria-label]="label">', '[attr.aria-label]="label"'],
+      ['<input [ariaLabel]="label">', '[ariaLabel]="label"'],
+      ['<input [type]="kind">', '[type]="kind"'],
+      ['<input [id]="fieldId"><label for="email">Email</label>', '[id]="fieldId"'],
+      ['<label [for]="target">Email</label><input id="email">', '[for]="target" on <label>'],
+      ['<label [htmlFor]="target">Email</label><input [id]="fieldId">', '[htmlFor]="target" on <label> and 1 more'],
+      ['<label [attr.for]="target">Email <input></label>', '[attr.for]="target" on <label>'],
+      ['<mat-form-field><mat-label>Email</mat-label><input matInput formControlName="email"></mat-form-field>',
+        'a label that <mat-form-field> may provide'],
+      ['<label for="n">{{ label }}</label><input id="n">', '{{ label }} on <label>'],
+      ['<label for="n"><app-label-text></app-label-text></label><input id="n">', 'the content of <app-label-text>'],
+      ['<label for="n" [hidden]="h"></label><input id="n">', '[hidden]="h" on <label>'],
+      ['<label for="n" *ngIf="show">Name</label><input id="n">', 'a conditional label (*ngIf="show")'],
+      ['@if (x) { <label for="n">Name</label> } <input id="n">', 'a conditional label (@if (x))'],
+      ['<label for="n">Name</label> @for (item of items; track item) { <input id="n"> }', 'an id repeated by @for (items)'],
+      ['<div [hidden]="h"><input></div>', '[hidden]="h" on <div>'],
+      ['<input [attr.aria-hidden]="h">', '[attr.aria-hidden]="h"'],
+    ],
+  });
+  // Ids in mutually exclusive branches are not duplicates of each other.
+  assert.deepEqual(forRule('@if (a) { <input id="d"> } @else { <input id="d"> }', 'form-control-name').findings,
+    ['<input id="d">', '<input id="d">']);
+  // button-name label association also uses the for/htmlFor semantics.
+  assert.deepEqual(forRule('<label [for]="\'b\'">Save</label><button id="b"></button>', 'button-name'), { findings: [], notices: [] });
+});
+
+test('form-control-name is checked once in every branch, loop and fragment, with exact ranges', () => {
+  const blocks = [
+    ['@if (a) {', '} @else {', '}'],
+    ['@for (x of xs; track x) {', '} @empty {', '}'],
+    ['<ng-template #tpl>', '', '</ng-template>'],
+    ['<ng-container *ngIf="x">', '', '</ng-container>'],
+  ];
+  const body = '<input><select></select>';
+  const source = blocks.map(([open, middle, close]) => `${open} ${body} ${middle}${middle ? ' ' + body + ' ' : ''}${close}`).join('\n');
+  assert.equal(scan(source).issues.filter((issue) => issue.ruleId === 'form-control-name').length, 12);
+
+  const multiline = '<p>😀 <input\r\n  type="email"\r\n  formControlName="email"></p>\r\n<textarea\r\n  [attr.aria-label]="l"></textarea>';
+  const outcome = scan(multiline);
+  assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]),
+    [['form-control-name', { startLine: 0, startCharacter: 6, endLine: 2, endCharacter: 26 }]]);
+  assert.equal(text(multiline, outcome.issues[0].range), '<input\r\n  type="email"\r\n  formControlName="email">');
+  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 3, startCharacter: 0, endLine: 4, endCharacter: 24 }]);
+});
+
+test('static markup gives the same form-control-name findings on both routes', () => {
+  const controls = (outcome) => outcome.issues.filter((issue) => issue.ruleId === 'form-control-name');
+  const corpus = [
+    '<input>',
+    '<input type="text"><input type="TEL"><input type=" text "><input type="submit"><input type="hidden">',
+    '<select></select><textarea></textarea>',
+    '<input aria-label=" "><input aria-label="Name"><input title="T"><input aria-labelledby="h">',
+    '<input role="textbox">',
+    '<label for="n">Name</label><input id="n">',
+    '<label for="n"></label><input id="n">',
+    '<label for="m">Name</label><input id="n">',
+    '<label>Name <input></label>',
+    '<label><input></label>',
+    '<label for="x">Name <input id="n"></label>',
+    '<label for="">Name</label><input id="">',
+    '<label for="n" hidden></label><input id="n">',
+    '<div hidden><label for="n"></label></div><input id="n">',
+    '<label for="n" aria-label="Name"></label><input id="n">',
+    '<label for="n"><span aria-hidden="true">Name</span></label><input id="n">',
+    '<label for="n"><img src="a.png" alt=""></label><input id="n">',
+    '<label for="n"><img src="a.png"></label><input id="n">',
+    '<label for="n"><select></select></label><input id="n">',
+    '<input id="d"><input id="d">',
+    '<label for="d">D</label><input id="d"><input id="d">',
+    '<app-field><input></app-field>',
+    '<fieldset><legend>Name</legend><input></fieldset>',
+    '<input hidden><div aria-hidden="true"><textarea></textarea></div>',
+    '<input role="presentation">',
+    '<ul>\r\n  <li><input\r\n    type="email"></li>\r\n</ul>',
+    '<p>😀😀 <input></p>',
+  ];
+  for (const source of corpus) assert.deepEqual(controls(scan(source)), controls(scanHtml(source)), source);
+  assert.ok(corpus.filter((source) => controls(scanHtml(source)).length > 0).length >= 10);
+  // Documented difference: Razor server-control exclusions apply to the HTML/Razor route only.
+  const source = '<div runat="server"><input></div>';
+  assert.deepEqual(controls(scanHtml(source)), []);
+  assert.equal(controls(scan(source)).length, 1);
 });

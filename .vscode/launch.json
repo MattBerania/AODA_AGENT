@@ -11,6 +11,17 @@
       ],
       "outFiles": ["${workspaceFolder}/dist/**/*.js"],
       "preLaunchTask": "npm: build"
+    },
+    {
+      "name": "Run OPS AODA Agent (manual Angular copy)",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "${env:TEMP}/ops-aoda-manual",
+        "--extensionDevelopmentPath=${workspaceFolder}"
+      ],
+      "outFiles": ["${workspaceFolder}/dist/**/*.js"],
+      "preLaunchTask": "npm: manual:workspace"
     }
   ]
 }

@@ -74,9 +74,13 @@ const DOM_PROPERTIES: ReadonlyMap<string, { readonly kind: ReflectionKind; reado
   ["type", { kind: "string", tags: new Set(["input", "button"]) }],
   ["disabled", { kind: "boolean", tags: new Set(["button", "fieldset", "input", "optgroup", "option", "select", "textarea"]) }],
   ["href", { kind: "url", tags: new Set(["a", "area"]) }],
+  // HTMLLabelElement.htmlFor reflects `for` (HTMLOutputElement.htmlFor is a token list and is not modelled).
+  ["htmlFor", { kind: "string", tags: new Set(["label"]) }],
 ]);
 /** Angular binds these attribute-style names to the DOM property (DomElementSchemaRegistry `_ATTR_TO_PROP`). */
-const PROPERTY_ALIASES: ReadonlyMap<string, string> = new Map([["tabindex", "tabIndex"]]);
+const PROPERTY_ALIASES: ReadonlyMap<string, string> = new Map([["tabindex", "tabIndex"], ["for", "htmlFor"]]);
+/** Properties whose name differs from the attribute they reflect beyond case and hyphens. */
+const REFLECTED_ATTRIBUTES: ReadonlyMap<string, string> = new Map([["htmlFor", "for"]]);
 
 function reflection(element: Element, binding: AngularBinding): ReflectionKind | undefined {
   const property = DOM_PROPERTIES.get(PROPERTY_ALIASES.get(binding.name) ?? binding.name);
@@ -158,7 +162,8 @@ function sources(element: Element, info: AngularElementInfo, name: string) {
   const bindings = info.bindings.filter((binding) =>
     binding.kind === "attribute" ? matches(binding.name)
       : (binding.kind === "property" || binding.kind === "two-way") &&
-        (html ? normalized(binding.name) === normalized(name) : binding.name === name));
+        (html ? normalized(binding.name) === normalized(name) || REFLECTED_ATTRIBUTES.get(binding.name) === name.toLowerCase()
+          : binding.name === name));
   const statics: AngularStaticAttribute[] = info.attributes.filter((attribute) => matches(attribute.name));
   return { bindings, statics };
 }

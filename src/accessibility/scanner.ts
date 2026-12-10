@@ -5,8 +5,9 @@ import type { AngularCompilerState } from "./angularCompiler";
 import { analyzeAngularTemplate, ANGULAR_RULE_IDS } from "./angularDetectors";
 import {
   ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector,
-  EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, IFRAME_NAME_MESSAGE, iframeLacksName, IMAGE_TEXT_ALTERNATIVE_MESSAGE,
-  imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable, isNativelyFocusable, isPositiveTabIndex,
+  EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, FORM_CONTROL_NAME_MESSAGE, IFRAME_NAME_MESSAGE, iframeLacksName,
+  IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable,
+  isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl,
   LINK_NAME_MESSAGE, NAMING_ATTRIBUTES, NON_CONTENT_TAGS, parseTabIndex, positiveTabIndexMessage,
 } from "./detectorCore";
 import { readInlineContrast } from "./inlineContrast";
@@ -197,14 +198,8 @@ function mayHaveNameFromContent(element: Element, ignoredControl?: Element): boo
   return false;
 }
 
-function isSupportedFormControl(node: Element): boolean {
-  if (node.tagName === "select" || node.tagName === "textarea") return true;
-  if (node.tagName !== "input") return false;
-  const type = node.attrs.find(({ name }) => name === "type")?.value.toLowerCase() ?? "text";
-  // Button inputs have different naming rules and remain outside this subset.
-  return ["", "text", "password", "email", "search", "tel", "url", "number",
-    "checkbox", "radio", "file", "range", "color", "date", "datetime-local",
-    "month", "time", "week"].includes(type);
+function supportedFormControl(node: Element): boolean {
+  return isSupportedFormControl(node.tagName, node.attrs.find(({ name }) => name === "type")?.value);
 }
 
 /** Recognize a name or uncertainty before reporting a supported field. */
@@ -428,9 +423,9 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
       ruleId = "iframe-name";
       message = IFRAME_NAME_MESSAGE;
     } else if (["input", "select", "textarea"].includes(node.tagName)) {
-      if (!isSupportedFormControl(node) || formControlMayHaveName(node, nodes, labels)) continue;
+      if (!supportedFormControl(node) || formControlMayHaveName(node, nodes, labels)) continue;
       ruleId = "form-control-name";
-      message = "Form control has no recognized label or naming attribute. ";
+      message = FORM_CONTROL_NAME_MESSAGE;
     } else {
       const language = node.attrs.find(({ name }) => name === "lang");
       if (language && language.value.trim() !== "") continue;

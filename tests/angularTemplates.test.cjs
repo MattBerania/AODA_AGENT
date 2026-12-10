@@ -84,6 +84,7 @@ const expected = {
   '/repo/workspace/src/app/gallery/gallery.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/interactions/interactions.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/naming/naming.component.html': 'angular:convention:/repo/workspace/angular.json',
+  '/repo/workspace/src/app/forms/forms.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/projects/admin/src/app/panel.html': 'angular:templateUrl:/repo/workspace/projects/admin/src/app/admin-panel.ts',
   '/repo/workspace/nested/apps/widget/src/widget.component.html': 'angular:convention:/repo/workspace/nested/angular.json',
   '/repo/workspace/src/index.html': 'html',
@@ -331,7 +332,7 @@ test('current-file and repository scanning classify every fixture consistently; 
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
       assert.equal(current.status, 'partial', path);
-      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, button-name, link-name, iframe-name\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
+      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, button-name, link-name, iframe-name, form-control-name\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
       assert.equal(host.collection.entries.get(document.uri).length, current.issues.length, path);
     } else {
       assert.notEqual(current.status, 'skipped', path);
@@ -369,6 +370,18 @@ test('current-file and repository scanning classify every fixture consistently; 
     ['Link Accessible Name not checked: depends on the runtime value of [alt]="userName" on <img>.', 9],
     ['Button Accessible Name not checked: depends on conditional content (@if (saving)) and 1 more.', 10],
     ['Empty Heading not checked: depends on the runtime value of [hidden]="collapsed".', 11],
+  ]);
+  // The forms fixture exercises form-control-name (zero-based lines).
+  const forms = repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith('/forms.component.html'))];
+  assert.deepEqual(forms.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [
+    ['form-control-name', 1], ['form-control-name', 6], ['form-control-name', 9],
+  ]);
+  assert.deepEqual(forms.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+    // The unresolved id could also match the conditional `alias` label, so both sources are cited.
+    ['Form Control Accessible Name not checked: depends on the runtime value of [id]="countryId" and 1 more.', 7],
+    ['Form Control Accessible Name not checked: depends on a label that <mat-form-field> may provide.', 8],
+    ['Form Control Accessible Name not checked: depends on the runtime value of [attr.aria-label]="notesLabel".', 10],
+    ['Form Control Accessible Name not checked: depends on a conditional label (@if (showAlias)).', 13],
   ]);
   const razorOutcome = repository.outcomes.at(-1);
   assert.deepEqual(razorOutcome.issues, scanAccessibilityOutcome(razor, 'file:///repo/workspace/Views/contact.cshtml').issues);
