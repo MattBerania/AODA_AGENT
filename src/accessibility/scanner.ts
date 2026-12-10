@@ -3,7 +3,11 @@ import type { AccessibilityIssue, ScanOutcome, CoverageNotice, ScanOptions, Temp
 import { createLineMap, parseAngularTemplate } from "./angular";
 import type { AngularCompilerState } from "./angularCompiler";
 import { analyzeAngularTemplate, ANGULAR_RULE_IDS } from "./angularDetectors";
-import { createIssueCollector, IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, NAMING_ATTRIBUTES } from "./detectorCore";
+import {
+  ARIA_HIDDEN_FOCUSABLE_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector, IFRAME_NAME_MESSAGE,
+  iframeLacksName, IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, isAriaHiddenTrue, isFocusable,
+  isNativelyFocusable, isPositiveTabIndex, NAMING_ATTRIBUTES, parseTabIndex, positiveTabIndexMessage,
+} from "./detectorCore";
 import { readInlineContrast } from "./inlineContrast";
 import { INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
 import { hasUnsupportedRazorText, prepareRazor } from "./razor";
@@ -272,17 +276,10 @@ function hasCaptionsTrack(video: Element): boolean {
   return false;
 }
 
-function isNativelyFocusable(node: Element): boolean {
-  if (node.attrs.some(({ name }) => name === "disabled")) return false;
-  if (["button", "select", "textarea", "iframe"].includes(node.tagName)) return true;
-  if (node.tagName === "input") {
-    const type = node.attrs.find(({ name }) => name === "type")?.value.trim().toLowerCase();
-    return type !== "hidden";
-  }
-  if (node.tagName === "a") {
-    return node.attrs.some(({ name }) => name === "href");
-  }
-  return false;
+function nativelyFocusable(node: Element): boolean {
+  const has = (attribute: string) => node.attrs.some(({ name }) => name === attribute);
+  const type = node.attrs.find(({ name }) => name === "type")?.value.trim().toLowerCase();
+  return isNativelyFocusable(node.tagName, has("disabled"), type === "hidden", has("href"));
 }
 
 /**
@@ -335,17 +332,11 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     if (!startTag || unreliableTags.some(offset => offset >= startTag.startOffset && offset <= startTag.endOffset)) continue;
 
     // Rule: aria-hidden-focusable (must run before isExcluded, which skips aria-hidden="true")
-    const isAriaHidden = node.attrs.some(({ name, value }) =>
-      name === "aria-hidden" && value.trim().toLowerCase() === "true",
-    );
+    const isAriaHidden = node.attrs.some(({ name, value }) => name === "aria-hidden" && isAriaHiddenTrue(value));
     if (isAriaHidden && !node.attrs.some(({ name }) => name === "hidden" || name === "runat" || name.startsWith("asp-"))) {
-      const tabIndexAttr = node.attrs.find(({ name }) => name === "tabindex")?.value.trim();
-      const tabIndexNum = tabIndexAttr !== undefined && /^-?\d+$/.test(tabIndexAttr) ? Number(tabIndexAttr) : undefined;
-      const focusable =
-        (tabIndexNum !== undefined && tabIndexNum >= 0) ||
-        (tabIndexNum === undefined && isNativelyFocusable(node));
-      if (focusable) {
-        addIssue("aria-hidden-focusable", startTag, 'Focusable element has aria-hidden="true". ');
+      const tabIndex = parseTabIndex(node.attrs.find(({ name }) => name === "tabindex")?.value);
+      if (isFocusable(tabIndex, nativelyFocusable(node))) {
+        addIssue("aria-hidden-focusable", startTag, ARIA_HIDDEN_FOCUSABLE_MESSAGE);
       }
     }
 
@@ -369,17 +360,17 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     if (isExcluded(node)) continue;
 
     // Rule: tabindex-positive
-    const tabIndexVal = node.attrs.find(({ name }) => name === "tabindex")?.value.trim();
-    if (tabIndexVal && /^\d+$/.test(tabIndexVal) && Number(tabIndexVal) > 0) {
-      addIssue("tabindex-positive", startTag, `Element uses positive tabindex="${tabIndexVal}". `);
+    const tabIndexVal = node.attrs.find(({ name }) => name === "tabindex")?.value;
+    if (tabIndexVal !== undefined && isPositiveTabIndex(tabIndexVal)) {
+      addIssue("tabindex-positive", startTag, positiveTabIndexMessage(tabIndexVal));
     }
 
     // Rule: clickable-non-interactive
     if ((node.tagName === "div" || node.tagName === "span") && node.attrs.some(({ name }) => name === "onclick")) {
       const hasTabIndex = node.attrs.some(({ name }) => name === "tabindex");
       const hasRole = node.attrs.some(({ name, value }) => name === "role" && value.trim() !== "");
-      if (!hasTabIndex || !hasRole) {
-        addIssue("clickable-non-interactive", startTag, `Clickable <${node.tagName}> is missing keyboard support (tabindex/role). `);
+      if (clickableLacksKeyboardSupport(hasTabIndex, hasRole)) {
+        addIssue("clickable-non-interactive", startTag, clickableMessage(node.tagName));
       }
     }
 
@@ -431,12 +422,11 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
       ruleId = "link-name";
       message = "Link has no recognized accessible name. ";
     } else if (node.tagName === "iframe") {
-      if (hasNamingAttribute(node)) continue;
-      if (node.attrs.some(({ name, value }) =>
-        name === "role" || (name === "aria-hidden" && value.includes("@")),
-      )) continue;
+      if (!iframeLacksName(hasNamingAttribute(node), node.attrs.some(({ name }) => name === "role"))) continue;
+      // A Razor-dynamic aria-hidden may hide the frame.
+      if (node.attrs.some(({ name, value }) => name === "aria-hidden" && value.includes("@"))) continue;
       ruleId = "iframe-name";
-      message = "Iframe has no recognized accessible name. ";
+      message = IFRAME_NAME_MESSAGE;
     } else if (["input", "select", "textarea"].includes(node.tagName)) {
       if (!isSupportedFormControl(node) || formControlMayHaveName(node, nodes, labels)) continue;
       ruleId = "form-control-name";

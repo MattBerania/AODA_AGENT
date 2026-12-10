@@ -1,0 +1,8 @@
+<section class="interactions">
+  <iframe src="/assets/map.html"></iframe>
+  <iframe [title]="mapTitle" src="/assets/map.html"></iframe>
+  <div class="card" (click)="open()" tabindex="0" role="button">Open</div>
+  <span (document:click)="close()">Close</span>
+  <button type="button" (click)="refresh()">Refresh</button>
+  <a routerLink="/help" aria-hidden="true">Help</a>
+</section>

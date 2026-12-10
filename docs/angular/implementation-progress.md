@@ -1,7 +1,7 @@
 # OPS AODA Agent: Angular Implementation Progress
 
-**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: step 4.1 (`image-text-alternative` vertical slice) implemented (2026-12-09) and awaiting review.  
-**Current phase:** Phase 4 — Existing detector compatibility (step 4.1 Ready for review)  
+**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: step 4.1 (`image-text-alternative`) approved with manual verification passed; step 4.2 (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) implemented (2026-12-09) and awaiting review.  
+**Current phase:** Phase 4 — Existing detector compatibility (step 4.2 Ready for review)  
 **Owner:** Matthew  
 **Target:** eApprovals (Angular 18)  
 **Initial milestone:** Thursday, December 10, 2026
@@ -16,8 +16,8 @@ Read alongside [`implementation-plan.md`](implementation-plan.md) and the reposi
 | 1 | Angular template identification | Implemented | Implemented 2026-12-09; accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 410 of 410 at the time (394 existing + 16 new). **Outstanding verification:** no dedicated Phase 1 Extension Development Host check is recorded. See the log entry. |
 | 2 | Angular parsing | Implemented | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 423 of 423 at the time. **Extension Development Host:** Matthew confirmed (2026-12-09) that the compiler loads and `archive.component.html` parsed two elements. **Outstanding verification:** the other Section 8 manual steps, the minimum VS Code 1.95 host and VSIX packaging. See the log entries. |
 | 3 | Dynamic value handling | Implemented | Implemented 2026-12-09 (decisions D1–D9 approved); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 435 of 435 at the time. No extension-visible change, so no Extension Development Host check was needed. See the log entry. |
-| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E10 approved 2026-12-09 (E8 and silent dynamic-ID handling to be revisited before 4.2 and 4.6). Step 4.1 (`image-text-alternative`) Ready for review: `npm run typecheck` exits 0; `npm test` passes 443 of 443 (435 existing, of which 4 expectations changed intentionally, + 8 new). **Outstanding:** Extension Development Host check (Section 8). See the log entry. |
-| 5 | Scanner integration | Not started | The image finding already reaches current-page, repository and automatic rescans through the existing paths (decision E1). The remaining Phase 5 scope is not started. |
+| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) Ready for review: `npm run typecheck` exits 0; `npm test` passes 451 of 451 (443 existing, of which 3 tests' expectations changed intentionally, + 8 new). **Outstanding:** 4.2 Extension Development Host check (Section 8). See the log entries. |
+| 5 | Scanner integration | Not started | Adapted-rule findings already reach current-page, repository and automatic rescans through the existing paths (decision E1). The remaining Phase 5 scope is not started. |
 | 6 | Testing and validation | Not started | Incremental tests required in all earlier phases |
 
 Allowed status values: Not started, In progress, Blocked, Ready for review, Implemented, Complete. **Implemented** means the phase is implemented and accepted by Matthew, but the listed outstanding verification remains open. Mark Complete only after acceptance criteria, outstanding verification and developer review are satisfied. Verify the repository before changing status.
@@ -57,10 +57,10 @@ Allowed status values: Not started, In progress, Blocked, Ready for review, Impl
 | Outcome during incremental adaptation (E2) | **Approved 2026-12-09:** every parsed Angular template is `partial`, with a file-level notice listing the available checks, until all detectors have a status (step 4.8). Completed static analysis is not reported as full coverage. |
 | Notice policy (E3) | **Approved 2026-12-09:** three-valued verdicts; one located notice per (rule, element) only when an unresolved value can change the verdict, at the element's start tag. **Revisit before 4.6:** whether dynamic IDs are skipped silently in `duplicate-id`. |
 | Presence semantics (E4) | **Approved 2026-12-09:** a property binding to a string-reflected attribute (`[alt]="x"`, `alt="{{ x }}"`) makes the attribute present; `[attr.alt]=expr` and a blank `[alt]` are unknown. D3 (the value stays unresolved) is unchanged. |
-| Rule-specific exclusion (E5) | **Approved 2026-12-09:** per-rule `hidden` / `aria-hidden` / presentation-role policy on Angular; HTML keeps its global `isExcluded()`; differences are documented. The image rule matches HTML. |
+| Rule-specific exclusion (E5) | **Approved 2026-12-09:** per-rule `hidden` / `aria-hidden` / presentation-role policy on Angular; HTML keeps its global `isExcluded()`; differences are documented. Implemented in 4.2 (`ExclusionPolicy` in `angularValues.ts`, one policy per rule in `angularDetectors.ts`); the policy table is in `docs/scanner-reference.md`. |
 | Reuse approach (E6) | **Approved 2026-12-09:** shared `detectorCore.ts` plus an Angular runner; the HTML loop is unchanged apart from extracting shared pieces. Supersedes Section 5 item 6 ("extract the detector loop"). |
-| Additional property semantics (E7) | **Approved 2026-12-09** for later steps: `tabindex`/`tabIndex`, `id`, `for`↔`htmlFor`, `href`, `type`, `disabled`, `kind`, `routerLink`. Not needed for 4.1. |
-| Probable-directive heuristic (E8) | **Not approved; revisit before 4.2.** Uppercase attribute names alone are not reliable evidence of directive behaviour. |
+| Additional property semantics (E7) | **Approved 2026-12-09.** Implemented in 4.2 where the rules need them, after verification against Angular 18.2.14's DOM schema and `_ATTR_TO_PROP` and the HTML specification's reflection rules: `[tabindex]`/`[tabIndex]` (integer literals), `type` on `input`/`button`, `disabled` on its native elements, `href` on `a`/`area` (presence only), and `routerLink` on anchors (an `href` only). `id`, `for`↔`htmlFor` and `kind` remain for later steps. |
+| Probable-directive heuristic (E8) | **Rejected 2026-12-09.** An attribute containing uppercase letters is not evidence that a directive provides accessibility behaviour. Findings are not suppressed because an element carries a probable directive; directive-input and host-binding limitations are documented instead (`docs/scanner-reference.md`, "Angular detectors"). |
 | Document-level rules on component templates (E9) | **Approved 2026-12-09:** `document-language`, `document-title`, `landmark-main` and `meta-viewport-zoom` are not applicable and not run (to be recorded at 4.8) |
 | Review cadence (E10) | **Approved 2026-12-09:** stop for review after 4.1, 4.3, 4.6 and 4.8 |
 | Phase status recording (E11) | **Approved 2026-12-09 with refinement:** Phases 1–3 are recorded as Implemented, with outstanding verification retained (Section 1) |
@@ -105,7 +105,7 @@ Shared parser coupling for all rules: detectors read parse5 `Element` fields (`t
 | `image-text-alternative` | 1.1.1 | `img` without `alt` or a naming attribute | Resolve `alt` from text attributes, `[alt]`, `[attr.alt]` and interpolation. Resolve naming attributes from `[attr.aria-*]`. `[attr.alt]="null"` means the attribute is missing. | A dynamic `alt` cannot be validated | Requires adaptation (attribute resolution only) | **Supported (Phase 4.1, 2026-12-09).** Shared verdict with HTML; `alt` by presence (E4), naming by resolved value; exclusion policy equals HTML's except the Razor-only `runat`/`asp-*`. Undecided verdicts produce notices. Tests: `tests/angularDetectors.test.cjs` (findings, no-finding, notice, control-flow, location and static-parity cases). Limitations: directive inputs capturing `[alt]`, child-component images, presence is not quality. |
 | `button-name` | 4.1.2 | Naming attribute, label association, or content (`mayHaveNameFromContent`) | Count `{{ }}` text, `[textContent]`/`[innerHTML]` and ICU content as possible content. Treat bound naming attributes as possible names. Flatten control-flow and `ng-container` children. | Content inside components or projected content is unknown | Requires adaptation | Not assessed |
 | `link-name` | 2.4.4, 4.1.2 | `a[href]` with no possible name | Treat `routerLink`, `[routerLink]`, `[href]` and `[attr.href]` as a link destination. Content handling is the same as `button-name`. | Router directives are inferred by name only | Requires adaptation | Not assessed |
-| `iframe-name` | 4.1.2 | Nonblank `title` or ARIA naming attribute | Resolve `[title]`, `[attr.title]` and `[attr.aria-*]`. A dynamic `aria-hidden` makes the result uncertain. | — | Requires adaptation (attribute resolution only) | Not assessed |
+| `iframe-name` | 4.1.2 | Nonblank `title` or ARIA naming attribute | Resolve `[title]`, `[attr.title]` and `[attr.aria-*]`. A dynamic `aria-hidden` makes the result uncertain. | — | Requires adaptation (attribute resolution only) | **Supported (Phase 4.2, 2026-12-09).** Shared verdict with HTML (naming attributes by resolved value; any `role` by presence skips). Exclusion: `hidden`, `aria-hidden` (element/ancestors); any role. Dynamic names, roles or exclusions that can change the verdict produce notices. Differences: Razor `runat`/`asp-*` only. Tests: `tests/angularDetectors.test.cjs` (finding, clean, notice, control-flow, location, parity) and the `interactions` fixture. |
 | `form-control-name` | 4.1.2 | Label `for`/`id` association, wrapping label, naming attributes, `type` subset | Handle dynamic `[id]`, `[for]`/`[attr.for]`, a bound `[type]` (unknown type means skip), and Material wrappers such as `mat-form-field` (custom elements are already uncertain). | Labels supplied by parent components or directives are invisible | Requires adaptation | Not assessed |
 | `inline-text-contrast` | 1.4.3 | Warning-level review check. It runs only on `.html` URIs whose own file has no `<style>` or `<link rel=stylesheet>` (`hasStylesheet`), and never on `.cshtml` (`tests/inlineContrast.test.cjs` lines 86–87 and 115–120). It reads a `<p>` that has only nonblank text children, no inline-styled ancestor, and a quoted `style` with exactly one hex `color` and one hex `background-color`. It reports ratios below 3:1 at the foreground token. The message reports *declared* values and asks for rendered review. | The adapter must supply the `style` attribute's source location (`sourceCodeLocation.attrs.style`) and raw text. `[style]`, `[style.color]`, `[style.background-color]`, `[attr.style]` and `[ngStyle]` on the paragraph or an ancestor make the result unknown (no finding), matching the existing ancestor-style exclusion. Interpolated text counts as text. | Component and global stylesheets are invisible. Inline declarations override non-`!important` stylesheet rules, so the declared pair is still measurable. Stylesheet `!important`, background images and opacity can change the rendered result, which the existing warning wording already defers to review. | **Requires adaptation (partial; reassessed 2026-12-09).** Static inline declarations stay analyzable. Whether to enable it on the Angular route needs a policy decision (Section 5). The existing file-local stylesheet gate would normally pass, but `.cshtml` is excluded entirely, possibly because layouts supply stylesheets (assumption; the reason is not documented in code). | Not assessed |
 | `document-language` | 3.1.1 | Explicit `<html>` only | None. Component templates do not contain `<html>`, and `index.html` stays on the HTML route. | — | Directly reusable (normally not applicable) | Not assessed |
@@ -114,11 +114,11 @@ Shared parser coupling for all rules: detectors read parse5 `Element` fields (`t
 | `meta-viewport-zoom` | 1.4.4 | `<meta name=viewport>` content | None (the meta element belongs in `index.html`) | — | Directly reusable (normally not applicable) | Not assessed |
 | `empty-heading` | 1.3.1, 2.4.6 | `mayHaveNameFromContent` on `h1`–`h6` | Same content adaptations as `button-name` | — | Requires adaptation | Not assessed |
 | `heading-order` | 1.3.1, 2.4.6 | Source-order level jumps within one file | Exclusive branches (`@if`/`@else`, `@switch`, `*ngIf; else`) must not be compared as sequential | Headings from child components are invisible (the same limitation exists for Razor partials) | Requires adaptation (partial) | Not assessed |
-| `clickable-non-interactive` | 2.1.1, 4.1.2 | `div`/`span` with `onclick` and missing `tabindex` or `role` | Recognize the `(click)` event binding. Treat bound `tabindex`/`role` as present. | Directive host bindings may add `tabindex`/`role` (false-positive risk) | Requires adaptation (partial) | Not assessed |
-| `tabindex-positive` | 2.4.3 | Static integer `tabindex > 0` | Resolve literal `[tabindex]`, `[attr.tabindex]` and interpolation. Dynamic values produce no finding. | — | Requires adaptation (attribute resolution only) | Not assessed |
+| `clickable-non-interactive` | 2.1.1, 4.1.2 | `div`/`span` with `onclick` and missing `tabindex` or `role` | Recognize the `(click)` event binding. Treat bound `tabindex`/`role` as present. | Directive host bindings may add `tabindex`/`role` (false-positive risk) | Requires adaptation (partial) | **Partial (Phase 4.2, 2026-12-09).** Shared verdict and message with HTML. Element-level `(click)`/`on-click` or static `onclick`; `(document:click)`, `(window:click)` and `(body:click)` are ignored. `tabindex` by presence (`[tabIndex]` always writes it; `[attr.tabindex]=expr` is unknown); `role` by resolved non-blank value (`[role]` unresolved, D4). Exclusion: `hidden` only. Partial because directive host bindings/listeners are invisible; per E8, findings are not suppressed for probable directives. Differences: not excluded by `aria-hidden` or presentation roles. Tests as above. |
+| `tabindex-positive` | 2.4.3 | Static integer `tabindex > 0` | Resolve literal `[tabindex]`, `[attr.tabindex]` and interpolation. Dynamic values produce no finding. | — | Requires adaptation (attribute resolution only) | **Supported (Phase 4.2, 2026-12-09).** Shared verdict and message with HTML. Static, `[attr.tabindex]`, `[tabindex]`/`[tabIndex]` integer literals (int32) and literal interpolation resolve; other literals and expressions produce notices. Exclusion: `hidden` only. Differences: not excluded by `aria-hidden` or presentation roles. Tests as above. |
 | `duplicate-id` | 4.1.1, 4.1.2 | Static IDs repeated in the file | Exclude dynamic IDs. Do not compare IDs across exclusive branches. IDs inside `@for`/`*ngFor` repeat at runtime but appear once in source. | Runtime duplication from loops cannot be reported reliably | Requires adaptation (partial) | Not assessed |
 | `table-headers` | 1.3.1 | `table` containing `td` descendants but no `th` descendants | Traverse structural templates and `ng-container` (for example, Material `*matHeaderCellDef`). Header rows inside child components make the result uncertain. | — | Requires adaptation | Not assessed |
-| `aria-hidden-focusable` | 1.3.1, 4.1.2 | Literal `aria-hidden="true"` on a focusable element | Resolve `[attr.aria-hidden]` literals. Treat `routerLink` as focusable. A dynamic `[disabled]` makes the result uncertain. | — | Requires adaptation | Not assessed |
+| `aria-hidden-focusable` | 1.3.1, 4.1.2 | Literal `aria-hidden="true"` on a focusable element | Resolve `[attr.aria-hidden]` literals. Treat `routerLink` as focusable. A dynamic `[disabled]` makes the result uncertain. | — | Requires adaptation | **Supported (Phase 4.2, 2026-12-09).** Shared verdict and message with HTML: own resolved `aria-hidden="true"` and focusable (valid integer `tabindex`, else native focusability with `disabled`, input `type` and anchor `href`). Anchors: `[href]` is present; static `routerLink` or a non-null literal `[routerLink]` adds an `href` (E7), never removes one. Exclusion: `hidden` on the element or an ancestor. Differences: ancestor `hidden` excludes (HTML checks only the element's own). Tests as above. |
 | `media-captions` | 1.2.2 | `video` without `track[kind=captions]` | Traverse control flow inside `video`. Treat a bound `kind` as uncertain. | — | Requires adaptation (minor) | Not assessed |
 
 Summary of the 18 detectors (corrected 2026-12-09):
@@ -131,7 +131,9 @@ The original Phase 0 summary ("4 / 12 / 1 = 17") miscounted the matrix rows.
 
 Phase 3 (2026-12-09): value resolution for the `image-text-alternative` attributes (`alt`, `aria-label`, `aria-labelledby`, `title`, and the exclusion attributes `hidden`, `aria-hidden`, `role`) is available through `resolveAngularAttribute()` and `resolveAngularExclusion()`.
 
-Phase 4.1 (2026-12-09): `image-text-alternative` is Supported on the Angular route. Every other detector is not run on Angular templates yet (Angular status **Not assessed**), and parsed Angular templates are `partial` with a notice listing the available checks (E2). Planned statuses for the remaining detectors are in the Phase 4 plan and are not claimed until each step is implemented and tested.
+Phase 4.1 (2026-12-09): `image-text-alternative` is Supported on the Angular route. Parsed Angular templates are `partial` with a notice listing the available checks (E2).
+
+Phase 4.2 (2026-12-09): `iframe-name`, `tabindex-positive` and `aria-hidden-focusable` are Supported, and `clickable-non-interactive` is Partial. The remaining 13 detectors are not run on Angular templates yet (Angular status **Not assessed**). Planned statuses for them are in the Phase 4 plan and are not claimed until each step is implemented and tested.
 
 Duplicate IDs and heading-order follow the control-flow rules in plan Section 5.1. Report only what holds in every rendering in which the related elements appear. Exclusive branches are not compared. Independent, repeated and fragment-separated pairs are unknown.
 
@@ -184,8 +186,9 @@ Approved items are recorded in Section 2. The following remain open:
 | CRLF / UTF-16 span fidelity of Angular source spans | **Verified 2026-12-09 (Phase 2):** Angular offsets index the original string (CRLF is not normalized in offsets). Ranges are recomputed from offsets; tests cover LF/CRLF, surrogate pairs and multiline tags. |
 | Extension host ESM loading | **Partially verified 2026-12-09:** Matthew confirmed in the Extension Development Host that the compiler loads and `archive.component.html` parsed two elements. The other Section 8 steps (`help.html`, repository scan) and the minimum VS Code 1.95 host are not recorded as checked. Earlier, the automated `--extensionTestsPath` run could not start because VS Code 1.149.0 was mid-update. |
 | eApprovals access and representative fixtures | Not available in this workspace; use synthetic fixtures until authorized samples are provided |
-| Bradley coordination | Not required for the scanner changes: `fixProposals.ts`/`agentUI.ts` depend only on `ruleId`, ranges and the snapshot shape, all unchanged. **To raise with Bradley (Phase 4.1):** (1) `fixProposals.ts` line 178 verifies a fix only when the rescan is `analyzed`; Angular outcomes are `partial` throughout Phase 4, so Angular fixes report "applied", never "verified". (2) A proposed static `alt` does not take effect when a binding such as `[attr.alt]="null"` overrides it; the rescan keeps the finding. (3) Angular notices are in the snapshot (`notices`), and the sidebar shows only `reason`. No change to Bradley's files was made. |
-| Probable-directive evidence (E8) | Open. Revisit before 4.2 (`clickable-non-interactive`). Uppercase attribute names alone are not reliable evidence. |
+| Bradley coordination | Not required for the scanner changes: `fixProposals.ts`/`agentUI.ts` depend only on `ruleId`, ranges and the snapshot shape, all unchanged. **To raise with Bradley (Phases 4.1–4.2):** (1) `fixProposals.ts` line 178 verifies a fix only when the rescan is `analyzed`; Angular outcomes are `partial` throughout Phase 4, so Angular fixes report "applied", never "verified". (2) A proposed static attribute does not take effect when a binding overrides it, for example a static `alt` with `[attr.alt]="null"`, or a static `tabindex="0"`/`role` added beside `[tabIndex]`/`[attr.role]`; the rescan keeps the finding. Fixes for Angular should edit or remove the binding instead. (3) Angular notices are in the snapshot (`notices`), and the sidebar shows only `reason`. No change to Bradley's files was made. |
+| Probable-directive evidence (E8) | **Resolved 2026-12-09:** heuristic rejected; limitation documented. |
+| RouterLink on non-anchor elements | Open (low priority). RouterLink adds `tabindex="0"` to non-anchor hosts. It is not modelled, so `clickable-non-interactive` may report a `(click)` + `routerLink` `div` as missing `tabindex`. Modelling it would treat a directive name as evidence that suppresses a finding; left for a decision. |
 | Dynamic IDs in `duplicate-id` (E3 exception) | Open. Revisit before 4.6. |
 
 ## 6. Milestone progress
@@ -195,11 +198,11 @@ Approved items are recorded in Section 2. The following remain open:
 - [x] Repository analysis completed and integration approach approved. *(Phase 0 approved and completed 2026-12-09.)*
 - [x] Compiler integration and Angular template routing verified. *(Template routing verified by automated tests 2026-12-09. Compiler integration verified with the real package in automated tests, and Matthew confirmed loading and parsing in the Extension Development Host 2026-12-09. Phases 1–2 accepted 2026-12-09; minimum VS Code host and VSIX packaging remain unverified.)*
 - [x] AST traversal and missing/known/unresolved value handling established. *(Adapter complete (Phase 2). Value handling for the image-slice attributes (Phase 3) accepted 2026-12-09; presence resolution added in Phase 4.1. Other attributes follow in later Phase 4 steps.)*
-- [ ] At least one existing detector works end to end on an Angular template with accurate source location. *(`image-text-alternative`: verified in automated tests through the scanner, current-page refresh and repository scanning with exact ranges (Phase 4.1, 2026-12-09). Extension Development Host confirmation pending; see Section 8.)*
+- [x] At least one existing detector works end to end on an Angular template with accurate source location. *(`image-text-alternative`: verified in automated tests through the scanner, current-page refresh and repository scanning with exact ranges (Phase 4.1, 2026-12-09). Matthew confirmed all five Extension Development Host checks passed (2026-12-09).)*
 
 ### Stretch target
 
-- [ ] All statically compatible existing detectors adapted.
+- [ ] All statically compatible existing detectors adapted. *(5 of 18 after Phase 4.2.)*
 - [ ] Current-file, repository-wide and automatic rescanning integrated.
 - [ ] Angular automated tests established and existing regressions passing.
 - [ ] Initial authorized eApprovals validation performed.
@@ -467,8 +470,60 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
   - Notices are not shown in Problems; the sidebar shows the `reason`.
   - Directive inputs capturing `[alt]` and images rendered by child components are invisible.
   - Presence is not quality.
+- **Developer review:** Approved by Matthew 2026-12-09. Matthew reported that all five Section 8 Extension Development Host checks passed (gallery finding and notice, automatic rescan after adding `alt`, `archive.component.html` partial with no findings, `help.html` on the HTML route, repository scan) and that `npm test` passed 443 of 443.
+- **Next action:** Step 4.2 (approved 2026-12-09 with E8 rejected).
+
+### 2026-12-09 — Phase 4.2: `iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`
+
+- **Status:** Ready for review. Phase 4 overall: In progress.
+- **Branch / commit:** `Angular_Integration` @ `f65a7ab` (Phase 4.1, committed by Matthew). Phase 4.2 changes are uncommitted on top of it.
+- **Decisions applied:** E8 rejected: no probable-directive suppression; limitations documented. E5 per-rule exclusion implemented. E7 implemented for the properties these rules read.
+- **Summary:**
+  - Four more detectors run on parsed Angular templates through a per-rule table in `angularDetectors.ts`. Each rule has an exclusion policy, an applicability test, a three-valued verdict built from `detectorCore` functions shared with the HTML route, and the HTML route's message.
+  - Notices appear only when an unresolved value can change a verdict; definite findings are never suppressed by unrelated bindings or events.
+  - Outcomes remain `partial`; the coverage notice and reason now list the five available checks.
+- **Native property semantics verified before modelling:**
+  - Angular 18.2.14: `_ATTR_TO_PROP` maps `tabindex` to `tabIndex`. The DOM schema lists `#tabIndex` and `title` on every HTML element, `!disabled` only on `button`, `fieldset`, `input`, `optgroup`, `option`, `select` and `textarea`, `type` on `input`/`button` (and `a`), and `href` on `a`/`area`.
+  - HTML specification, "Reflecting content attributes in IDL attributes" (fetched 2026-12-09): `DOMString` and `long` setters always set the content attribute, a `long` as an integer string; boolean setters set it for true and remove it for false.
+  - Consequently: `[tabIndex]` integer literals are known and any non-blank `[tabIndex]` makes `tabindex` present; other `tabIndex` literals stay unresolved; `[href]` is present but its value is unresolved (Angular sanitizes URLs); `[disabled]` outside its native elements is unresolved.
+- **Files changed and why:**
+  - `src/accessibility/detectorCore.ts`: shared verdicts and messages for the four rules (`iframeLacksName`, `isPositiveTabIndex`/`positiveTabIndexMessage`, `parseTabIndex`, `isFocusable`, `isNativelyFocusable`, `isAriaHiddenTrue`, `clickableLacksKeyboardSupport`/`clickableMessage`, message constants), with boolean overloads.
+  - `src/accessibility/scanner.ts`: the HTML loop uses those functions for the four rules (behaviour-preserving extraction; the local `isNativelyFocusable` became a thin `nativelyFocusable` wrapper).
+  - `src/accessibility/angularValues.ts`: element-aware native property table (`DOM_PROPERTIES`, `PROPERTY_ALIASES`, `integerAttribute`) used by value and presence resolution; `ExclusionPolicy` for `resolveAngularExclusion()` (the boolean form is unchanged).
+  - `src/accessibility/angularDetectors.ts`: rule table (`RULES`), `valueIs`, `focusable`, `anchorHasHref` (routerLink adds evidence only), `hasClickHandler` (element-level only); decisions carry the finding message.
+  - `tests/angularDetectors.test.cjs`: 8 new tests (one per rule with finding/clean/notice tables, cross-rule independence, control flow, CRLF ranges, static parity with documented differences); coverage strings and one 4.1 expectation updated (the clickable `div` in the "unrelated dynamics" test is now itself a finding).
+  - `tests/angularParsing.test.cjs`, `tests/angularTemplates.test.cjs`: reason text lists the five checks; the consistency test asserts the new `interactions` fixture's findings and notices.
+  - `tests/fixtures/angular/workspace/src/app/interactions/interactions.component.html` (new) and its README row.
+  - `docs/scanner-reference.md`: value table, verified semantics, exclusion-policy table, statuses, differences and limitations.
+- **Tests / commands / actual results:**
+  - `npm run typecheck` exited 0.
+  - `npm test` passed 451 of 451 with exit 0 (443 existing, of which 3 tests' expectations changed intentionally, + 8 new).
+  - No expectation in `tests/scanner.test.cjs` or `tests/inlineContrast.test.cjs` changed.
+- **Acceptance criteria (step 4.2), each covered by tests:**
+  - Positive, negative and unresolved cases for all four rules.
+  - Literal, dynamic and conflicting bindings.
+  - Per-rule exclusion policies.
+  - Element-level versus `document:`/`window:`/`body:` click handlers.
+  - Control flow (`@if`/`@else`, `@for`/`@empty`, `ng-template`, `ng-container *ngIf`, `*ngFor` hosts once).
+  - Unrelated dynamic bindings never suppress findings.
+  - Exact CRLF and multi-line ranges.
+  - A 33-snippet static corpus gives identical findings and messages on both routes for all five adapted rules.
+  - The documented differences are asserted explicitly.
+  - Current-page and repository scanning produce identical findings and notices for the new fixture.
+  - **Remaining:** the Extension Development Host check (Section 8).
+- **Deviations from the approved plan:**
+  - E8 not implemented (rejected).
+  - `clickable-non-interactive` is Partial, as planned, but for directive visibility only.
+  - `routerLink` only adds `href` evidence on anchors (it never removes a template `href`), a narrower reading of E7 that avoids directive-based suppression.
+  - RouterLink's `tabindex` on non-anchors is not modelled (open item, Section 5).
+  - `[tabIndex]` literals other than plain integers stay unresolved (conservative).
+  - One synthetic fixture added.
+- **Limitations:**
+  - Directive inputs and host bindings/listeners are invisible.
+  - An unresolved `[hidden]` on an ancestor turns element-local findings into notices (D8 strict), whereas `@if` does not; worth revisiting with Matthew.
+  - Bradley items in Section 5 now also cover static attributes overridden by bindings.
 - **Developer review:** Pending
-- **Next action:** Matthew reviews 4.1 and runs the Section 8 manual check. Step 4.2 must not start until E8 is revisited and approved.
+- **Next action:** Matthew reviews 4.2 and runs the Section 8 manual check. Step 4.3 (`button-name`, `link-name`, `empty-heading`) must not start without approval; review gate E10 follows 4.3.
 
 ### Entry template (copy for future sessions)
 
@@ -489,26 +544,30 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ## 8. Next session
 
-Phase 4.1 is implemented and ready for review. Phases 1–3 are implemented, with outstanding verification listed in Section 1.
+Phase 4.2 is implemented and ready for review. Phase 4.1 is approved (manual checks passed). Phases 1–3 are implemented, with outstanding verification listed in Section 1.
 
 1. Review:
-   - `src/accessibility/detectorCore.ts`
-   - `imageVerdict()` and `analyzeAngularTemplate()` in `src/accessibility/angularDetectors.ts`
-   - `resolveAngularPresence()` in `src/accessibility/angularValues.ts`
-   - `angularOutcome()` in `src/accessibility/scanner.ts`
-   - `tests/angularDetectors.test.cjs`
-2. **Manual Phase 4.1 check (Extension Development Host).** Press F5 with **Run OPS AODA Agent**; it opens the `tests` folder, which contains `fixtures/angular/workspace`. Wait for the compiler to load.
-   - Open `fixtures/angular/workspace/src/app/gallery/gallery.component.html` and run **OPS AODA: Scan Current Page**.
-     - Expect a "partial scan. 1 findings" message whose reason says static analysis completed for `image-text-alternative` and "1 check depends on runtime values and was not decided".
-     - Expect one Problems entry, **Image Text Alternative**, underlining `<img [src]="heroUrl">` on line 3.
-     - Expect no Problems entry for the `@for` image (`[alt]` bound) or the `@empty` image (undecided, `[attr.alt]="emptyText"`).
-   - Edit line 3 to `<img [src]="heroUrl" alt="Hero">`. Expect the finding to disappear after the automatic rescan. Undo the edit.
-   - Open `archive.component.html`. Expect `partial` with no findings (`[alt]="'Archive'"`).
-   - Open `src/assets/help.html`. Expect `analyzed` with an `image-text-alternative` finding: the HTML route, the documented limitation.
-   - Run **OPS AODA: Scan Repository**.
-     - Expect Angular templates counted as partial, "Coverage is incomplete", the gallery finding in Problems, and no failures.
-     - CSHTML findings are unchanged (`legacy/contact.cshtml`: 4).
-   - Optional: open the AODAgent sidebar on the gallery template. Expect the "Partial scan." notice and the finding. Fix verification will say "applied", not "verified" (the expected limitation).
-   - Record the results in Section 1 and the 4.1 log entry.
-3. Before step 4.2: revisit E8 (directive evidence) and approve a replacement policy, or report the risk and accept it. Before step 4.6: revisit silent handling of dynamic IDs.
+   - `RULES`, `focusable()` and `anchorHasHref()` in `src/accessibility/angularDetectors.ts`
+   - `DOM_PROPERTIES`, `integerAttribute()` and `ExclusionPolicy` in `src/accessibility/angularValues.ts`
+   - The 4.2 additions to `src/accessibility/detectorCore.ts`
+   - The parity test in `tests/angularDetectors.test.cjs`
+2. **Manual Phase 4.2 check (Extension Development Host).** Press F5 with **Run OPS AODA Agent** and wait for the compiler to load.
+   - Open `fixtures/angular/workspace/src/app/interactions/interactions.component.html` and run **OPS AODA: Scan Current Page**.
+     - Expect "partial scan. 4 findings", with a reason listing the five checks and ending "2 checks depend on runtime values and were not decided."
+     - Expect these Problems entries:
+       - **iframe Accessible Name** on line 2 (`<iframe src=…>`)
+       - **Positive tabindex Value** and **Keyboard-Inaccessible Click Handler** on line 4 (`<div class="card" …>`)
+       - **Focusable Element Hidden from Assistive Tech** on line 6 (`<button … aria-hidden="true" …>`)
+     - Expect no entry for line 3 (`[title]="mapTitle"`, undecided), line 5 (`(document:click)`) or line 7 (`[attr.aria-hidden]="hideHelp"`, undecided).
+   - Automatic rescans, one edit at a time, undoing each:
+     - Line 4: change `tabindex="2"` to `tabindex="0" role="button"`. Expect both line-4 entries to disappear.
+     - Line 6: delete `aria-hidden="true"`. Expect the line-6 entry to disappear.
+     - Line 7: replace `[attr.aria-hidden]="hideHelp"` with `aria-hidden="true"`. Expect a new **Focusable Element Hidden from Assistive Tech** entry on line 7 (the `routerLink` anchor), and "1 check depends…" in the reason.
+   - Re-open `gallery.component.html`. Expect its 4.1 result unchanged: one image finding.
+   - Run **OPS AODA: Scan Repository**. Expect:
+     - Angular templates counted as partial, and no failures
+     - the interactions and gallery findings in Problems
+     - `legacy/contact.cshtml` still 4 findings
+   - Record the results in Section 1 and the 4.2 log entry.
+3. Before step 4.3: decide whether an unresolved ancestor `[hidden]` should keep making element-local findings undecided (D8 strict) or be treated like conditional rendering. Also decide whether RouterLink's `tabindex` on non-anchors should be modelled (Section 5). Before step 4.6: revisit silent handling of dynamic IDs.
 4. Raise the Section 5 Bradley coordination items before Phase 5.

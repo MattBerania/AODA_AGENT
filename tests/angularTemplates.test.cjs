@@ -82,6 +82,7 @@ const expected = {
   '/repo/workspace/src/app/approvals/summary-view.html': 'angular:templateUrl:/repo/workspace/src/app/approvals/approval-summary.ts',
   '/repo/workspace/src/app/legacy/archive.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/gallery/gallery.component.html': 'angular:convention:/repo/workspace/angular.json',
+  '/repo/workspace/src/app/interactions/interactions.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/projects/admin/src/app/panel.html': 'angular:templateUrl:/repo/workspace/projects/admin/src/app/admin-panel.ts',
   '/repo/workspace/nested/apps/widget/src/widget.component.html': 'angular:convention:/repo/workspace/nested/angular.json',
   '/repo/workspace/src/index.html': 'html',
@@ -329,7 +330,7 @@ test('current-file and repository scanning classify every fixture consistently; 
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
       assert.equal(current.status, 'partial', path);
-      assert.match(current.reason, /Static analysis completed for image-text-alternative\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
+      assert.match(current.reason, /Static analysis completed for image-text-alternative, iframe-name, tabindex-positive, aria-hidden-focusable, clickable-non-interactive\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
       assert.equal(host.collection.entries.get(document.uri).length, current.issues.length, path);
     } else {
       assert.notEqual(current.status, 'skipped', path);
@@ -347,6 +348,15 @@ test('current-file and repository scanning classify every fixture consistently; 
   for (const path of ['/app.component.html', '/archive.component.html', '/summary-view.html', '/panel.html', '/widget.component.html']) {
     assert.deepEqual(repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith(path))].issues, [], path);
   }
+  // The interactions fixture exercises the Phase 4.2 rules (zero-based lines).
+  const interactions = repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith('/interactions.component.html'))];
+  assert.deepEqual(interactions.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [
+    ['iframe-name', 1], ['tabindex-positive', 3], ['clickable-non-interactive', 3], ['aria-hidden-focusable', 5],
+  ]);
+  assert.deepEqual(interactions.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+    ['iframe Accessible Name not checked: depends on the runtime value of [title]="mapTitle".', 2],
+    ['Focusable Element Hidden from Assistive Tech not checked: depends on the runtime value of [attr.aria-hidden]="hideHelp".', 6],
+  ]);
   const razorOutcome = repository.outcomes.at(-1);
   assert.deepEqual(razorOutcome.issues, scanAccessibilityOutcome(razor, 'file:///repo/workspace/Views/contact.cshtml').issues);
   assert.equal(razorOutcome.issues.length, 4);

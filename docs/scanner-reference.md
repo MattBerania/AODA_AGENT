@@ -243,9 +243,13 @@ Names match case-insensitively on HTML elements and exactly on SVG and MathML.
 | `[attr.alt]` literal / `null` or `undefined` | Known as `String(value)` / missing |
 | `[alt]` or `[title]` literal string, number or boolean | Known |
 | `[alt]` or `[title]` bound to `null` or `undefined` | Unresolved (`property-literal`) |
-| `[hidden]="true"` / `[hidden]="false"` / other literals | Known (present) / missing / unresolved |
+| `[tabindex]` or `[tabIndex]` integer literal, or integer string such as `'07'` (int32 range) | Known as the integer the `tabIndex` setter writes (`"7"`) |
+| `[tabIndex]` other literals (`1.5`, `true`, `null`, `'abc'`) | Unresolved (`property-literal`) |
+| `[type]` on `input`/`button`; literal string, number or boolean | Known; `null`/`undefined` are unresolved |
+| `[hidden]`, or `[disabled]` on `button`, `fieldset`, `input`, `optgroup`, `option`, `select`, `textarea`: `true` / `false` / other literals | Known (present) / missing / unresolved |
+| `[href]` on `a`/`area` | Unresolved (`property-binding`): Angular sanitizes the URL value |
 | `[attr.hidden]="false"` | Known `"false"`; the attribute is present |
-| Other property bindings with a matching name, such as `[aria-label]`, `[ariaLabel]` or `[role]` | Unresolved (`property-binding`) |
+| Other property bindings with a matching name, such as `[aria-label]`, `[ariaLabel]`, `[role]`, or `[disabled]` on an element without a native `disabled` property | Unresolved (`property-binding`) |
 | A property or two-way binding on a custom element (tag contains `-`) | Unresolved (`component-input`) |
 | A blank expression | Unresolved (`empty-expression`) |
 | Any non-literal expression | Unresolved (`expression`); never missing |
@@ -255,9 +259,22 @@ duplicates, must agree exactly; otherwise the result is unresolved
 (`conflict`, or the shared reason when all of them are unresolved). Control
 flow does not change values.
 
-`resolveAngularExclusion(element, elementInfo, includePresentationRole)`
-checks `hidden` and `aria-hidden` on the element and its rendered ancestors,
-and `role="none"`/`presentation` on the element only when requested.
+Native property semantics are modelled only where both Angular and the HTML
+specification fix the result. Angular binds `[tabindex]` to the DOM `tabIndex`
+property (`DomElementSchemaRegistry` `_ATTR_TO_PROP`), and its DOM schema
+limits `disabled`, `type` and `href` to the elements listed above. The HTML
+specification's reflection rules (Common DOM interfaces, "Reflecting content
+attributes in IDL attributes") say that `DOMString` and `long` setters always
+write the attribute, a `long` as an integer string, and boolean setters add
+the attribute for `true` and remove it for `false`. Conversions that are not
+plainly deterministic (non-integer numbers, booleans and `null` assigned to
+`tabIndex`) stay unresolved.
+
+`resolveAngularExclusion(element, elementInfo, policy)` checks `hidden` and
+`aria-hidden` on the element and its rendered ancestors, and
+`role="none"`/`presentation` on the element only. `policy` selects which of the
+three apply (`{ hidden, ariaHidden, presentationRole }`); a boolean means
+`hidden` and `aria-hidden` plus, when true, the presentation role.
 
 - Any definite exclusion means `excluded`.
 - Otherwise, any unresolved value means `unresolved`. Each cause records the
@@ -291,7 +308,8 @@ only test for an attribute's existence use it.
 | `[attr.x]` literal `null` or `undefined` / other literal | Absent / present |
 | `[attr.x]` expression or blank expression | Unknown (it may evaluate to `null`) |
 | `[alt]`, `[title]` or `alt="{{ x }}"` on a native element | Present, because the DOM setter always writes the attribute (even `"null"`). A blank expression (`[alt]`, `[alt]=""`) is unknown. |
-| `[hidden]` literal `true` / `false` / other | Present / absent / unknown |
+| `[tabindex]`/`[tabIndex]` on a native element, `[type]` on `input`/`button`, `[href]` on `a`/`area` | Present, for any non-blank expression (the setter always writes the attribute; `tabIndex = null` writes `"0"`) |
+| `[hidden]`, or `[disabled]` on its native elements: literal `true` / `false` / other | Present / absent / unknown |
 | Other property bindings, two-way bindings, custom-element inputs | Unknown |
 | Several bindings | Present or absent only if they all agree; otherwise unknown |
 
@@ -333,28 +351,68 @@ unavailable compiler and internal errors keep their earlier outcomes.
 
 | Rule | Angular status | Notes |
 | --- | --- | --- |
-| `image-text-alternative` | Supported (Phase 4.1) | Same verdict as HTML: no `alt` (any value) and no non-blank `aria-label`, `aria-labelledby` or `title`. `alt` uses presence; naming attributes use resolved values. Excluded by `hidden` or `aria-hidden="true"` on the image or a rendered ancestor, or a `none`/`presentation` role on the image. Checked once per source element in every branch, loop and fragment. |
+| `image-text-alternative` | Supported (Phase 4.1) | Same verdict as HTML: no `alt` (any value) and no non-blank `aria-label`, `aria-labelledby` or `title`. `alt` uses presence; naming attributes use resolved values. |
+| `iframe-name` | Supported (Phase 4.2) | Same verdict as HTML: no non-blank naming attribute and no `role` attribute of any value. Naming attributes use resolved values; `role` uses presence. |
+| `tabindex-positive` | Supported (Phase 4.2) | Same verdict and message as HTML: a resolved `tabindex` that is an integer greater than 0 after trimming. Static, `[attr.tabindex]`, `[tabindex]`/`[tabIndex]` integer literals and literal interpolation are resolved. |
+| `aria-hidden-focusable` | Supported (Phase 4.2) | Same verdict as HTML: the element's own resolved `aria-hidden` is `true` and it is focusable. A valid integer `tabindex` decides focusability; otherwise native focusability (`button`, `select`, `textarea`, `iframe`; `input` unless `type="hidden"`; `a` with an `href`; never with `disabled`). On anchors, a static `routerLink` or one bound to a non-null literal counts as an `href`; it never removes one. |
+| `clickable-non-interactive` | Partial (Phase 4.2) | Same verdict and message as HTML for a `div`/`span` with a static `onclick` or an element-level `(click)`/`on-click` handler: reported unless it has both a `tabindex` attribute (presence) and a non-blank `role`. Global listeners (`(document:click)`, `(window:click)`, `(body:click)`) are not element handlers. Partial because directive host bindings are not visible (see limitations). |
 | All other rules | Not yet available | Not run on Angular templates. Ordinary HTML and CSHTML still run them. |
+
+Every rule is checked once per source element in every branch, loop and
+fragment.
+
+**Per-rule exclusion policy.** The HTML route skips an element for most rules
+when `hidden` or `aria-hidden="true"` is on it or an ancestor, or when it has a
+presentation role. On Angular templates each rule honours only the mechanisms
+that make its check irrelevant: `hidden` removes an element from rendering,
+`aria-hidden` removes it from the accessibility tree but not from the screen or
+the focus order, and a presentation role is ignored on focusable elements.
+
+| Rule | `hidden` (element or ancestor) | `aria-hidden="true"` (element or ancestor) | `none`/`presentation` role |
+| --- | --- | --- | --- |
+| `image-text-alternative` | Excludes | Excludes | Excludes |
+| `iframe-name` | Excludes | Excludes | Any role skips the rule |
+| `tabindex-positive` | Excludes | Does not exclude | Does not exclude |
+| `aria-hidden-focusable` | Excludes | (the rule's subject: the element's own value) | Does not exclude |
+| `clickable-non-interactive` | Excludes | Does not exclude | Does not exclude |
+
+An unresolved exclusion value (for example `[hidden]="collapsed"` on an
+ancestor) produces a notice only when the rest of the verdict is a violation.
 
 Intentional differences from the HTML route:
 
 - Razor server-control exclusions (`runat`, `asp-*`) do not apply to Angular
   templates.
+- `tabindex-positive` and `clickable-non-interactive` are reported on elements
+  with `aria-hidden="true"` (on the element or an ancestor) or a presentation
+  role. The HTML route skips them.
+- `aria-hidden-focusable` is not reported inside a `hidden` ancestor. The HTML
+  route checks only the element's own `hidden`.
 
 Limitations:
 
-- A directive or component input that captures `[alt]` on a native `img` is
-  treated as the DOM attribute.
-- Images rendered by child components and inline templates are not visible.
+- A directive or component input that captures a native property binding
+  (for example `[alt]`, `[disabled]` with a forms directive, or `[tabIndex]`)
+  is treated as the DOM property.
+- Directive host bindings and host listeners are not visible. A directive
+  can add `tabindex`, `role`, `aria-*` or click handling that the template does
+  not show, so `clickable-non-interactive` can report an element that a
+  directive makes keyboard accessible, and other rules can miss attributes a
+  directive adds. Findings are not suppressed because an element carries an
+  unrecognized attribute that might be a directive (decision E8, rejected).
+- `routerLink` is recognized by name. On an anchor it is evidence of an
+  `href`; RouterLink's `tabindex` on non-anchor elements is not modelled.
+- Elements rendered by child components and inline templates are not visible.
 - Presence is not quality: `[alt]="null"` renders `alt="null"` and passes,
   as any static `alt` value does on the HTML route.
 - Notices are stored in the scan snapshot. The sidebar shows the `reason`,
   and notices are not published to Problems.
 - Automated fix verification requires an `analyzed` rescan, so applied fixes
   in Angular templates are reported as applied, not verified, while Angular
-  outcomes are `partial`. A proposed static `alt` does not take effect when a
-  binding such as `[attr.alt]="null"` overrides it; the rescan keeps the
-  finding.
+  outcomes are `partial`. A proposed static attribute does not take effect
+  when a binding overrides it (for example a static `alt` with
+  `[attr.alt]="null"`, or a static `tabindex` with `[tabIndex]`); the rescan
+  keeps the finding.
 
 ## Legacy Razor smoke check
 

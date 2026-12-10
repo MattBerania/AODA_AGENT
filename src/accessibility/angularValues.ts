@@ -52,10 +52,46 @@ export type ExclusionResolution =
 type SourceResult = AttributeResolution;
 
 const HTML = "http://www.w3.org/1999/xhtml";
-// Properties whose DOM setter writes the same-named attribute as a string.
-const STRING_REFLECTED = new Set(["alt", "title"]);
-// Properties whose DOM setter adds the attribute when true and removes it when false.
-const BOOLEAN_REFLECTED = new Set(["hidden"]);
+
+/**
+ * How a native DOM property's setter writes its reflected content attribute
+ * (HTML "Reflecting content attributes in IDL attributes"):
+ * - `string` (DOMString): always writes the attribute, as `String(value)`.
+ * - `integer` (long): always writes the attribute, as the value converted to an integer.
+ * - `boolean`: adds the attribute for true and removes it for false.
+ * - `url` (an `href` setter): always writes the attribute; Angular sanitizes the value first.
+ */
+type ReflectionKind = "string" | "integer" | "boolean" | "url";
+
+/** Native properties whose reflection is modelled, limited to the elements that define them (Angular's DOM schema). */
+const DOM_PROPERTIES: ReadonlyMap<string, { readonly kind: ReflectionKind; readonly tags?: ReadonlySet<string> }> = new Map([
+  // Phase 3 modelled alt and title on every HTML element.
+  ["alt", { kind: "string" }],
+  ["title", { kind: "string" }],
+  ["hidden", { kind: "boolean" }],
+  ["tabIndex", { kind: "integer" }],
+  ["type", { kind: "string", tags: new Set(["input", "button"]) }],
+  ["disabled", { kind: "boolean", tags: new Set(["button", "fieldset", "input", "optgroup", "option", "select", "textarea"]) }],
+  ["href", { kind: "url", tags: new Set(["a", "area"]) }],
+]);
+/** Angular binds these attribute-style names to the DOM property (DomElementSchemaRegistry `_ATTR_TO_PROP`). */
+const PROPERTY_ALIASES: ReadonlyMap<string, string> = new Map([["tabindex", "tabIndex"]]);
+
+function reflection(element: Element, binding: AngularBinding): ReflectionKind | undefined {
+  const property = DOM_PROPERTIES.get(PROPERTY_ALIASES.get(binding.name) ?? binding.name);
+  return property && (!property.tags || property.tags.has(element.tagName)) ? property.kind : undefined;
+}
+
+const INT32 = 2 ** 31;
+/** The attribute a `long` setter writes, only for values whose WebIDL conversion is plainly an int32. */
+function integerAttribute(literal: unknown): string | undefined {
+  const number = typeof literal === "number" ? literal
+    : typeof literal === "string" && /^-?\d+$/.test(literal) ? Number(literal)
+    : undefined;
+  return number !== undefined && Number.isInteger(number) && number >= -INT32 && number < INT32
+    ? String(number + 0) // `+ 0` turns -0 into 0.
+    : undefined;
+}
 
 const normalized = (name: string) => name.toLowerCase().replaceAll("-", "");
 
@@ -77,18 +113,24 @@ function resolveBinding(element: Element, binding: AngularBinding): SourceResult
       : { state: "known", value: String(literal), span: binding.span };
   }
   if (binding.kind !== "property") return unresolved("property-binding", binding);
-  if (STRING_REFLECTED.has(binding.name)) {
-    // A null/undefined property renders as text such as "null"; keep it unresolved.
-    return literal === null || literal === undefined
-      ? unresolved("property-literal", binding)
-      : { state: "known", value: String(literal), span: binding.span };
+  switch (reflection(element, binding)) {
+    case "string":
+      // A null/undefined property renders as text such as "null"; keep it unresolved.
+      return literal === null || literal === undefined
+        ? unresolved("property-literal", binding)
+        : { state: "known", value: String(literal), span: binding.span };
+    case "integer": {
+      const attribute = integerAttribute(literal);
+      return attribute === undefined ? unresolved("property-literal", binding) : { state: "known", value: attribute, span: binding.span };
+    }
+    case "boolean":
+      if (literal === true) return { state: "known", value: "", span: binding.span };
+      if (literal === false) return { state: "missing", span: binding.span };
+      return unresolved("property-literal", binding);
+    default:
+      // Unmodelled properties, and URLs whose value Angular may sanitize.
+      return unresolved("property-binding", binding);
   }
-  if (BOOLEAN_REFLECTED.has(binding.name)) {
-    if (literal === true) return { state: "known", value: "", span: binding.span };
-    if (literal === false) return { state: "missing", span: binding.span };
-    return unresolved("property-literal", binding);
-  }
-  return unresolved("property-binding", binding);
 }
 
 /** Combine several sources for one attribute. Definite results must agree exactly. */
@@ -170,15 +212,17 @@ function bindingPresence(element: Element, binding: AngularBinding): SourcePrese
       : { state: "present", span: binding.span };
   }
   if (binding.kind !== "property") return unknown("property-binding");
-  if (STRING_REFLECTED.has(binding.name)) {
-    // The DOM setter always writes the attribute, even for null ("null"). A
-    // blank expression is left unknown because its compiled behaviour is not modelled.
-    return value.kind === "empty" ? unknown("empty-expression") : { state: "present", span: binding.span };
-  }
-  if (BOOLEAN_REFLECTED.has(binding.name)) {
+  const kind = reflection(element, binding);
+  if (kind === "boolean") {
     if (value.kind === "literal" && value.value === true) return { state: "present", span: binding.span };
     if (value.kind === "literal" && value.value === false) return { state: "absent", span: binding.span };
     return unknown(value.kind === "empty" ? "empty-expression" : value.kind === "expression" ? "expression" : "property-literal");
+  }
+  if (kind !== undefined) {
+    // String, integer and URL setters always write the attribute, even for null
+    // ("null", "0"). A blank expression is left unknown because its compiled
+    // behaviour is not modelled.
+    return value.kind === "empty" ? unknown("empty-expression") : { state: "present", span: binding.span };
   }
   return unknown("property-binding");
 }
@@ -204,19 +248,32 @@ export function resolveAngularPresence(element: Element, info: AngularElementInf
   return { state: "unknown", reason, span: spans[0]!, spans, expression };
 }
 
+/** Which exclusion mechanisms a rule honours. `hidden` and `ariaHidden` apply to the element and its rendered ancestors. */
+export interface ExclusionPolicy {
+  readonly hidden: boolean;
+  readonly ariaHidden: boolean;
+  /** A `none`/`presentation` role on the element itself. */
+  readonly presentationRole: boolean;
+}
+
 /**
- * Whether `hidden` or `aria-hidden="true"` on the element or a rendered
- * ancestor, or (optionally) a `none`/`presentation` role on the element itself,
- * removes it from the accessibility tree. Any definite exclusion wins; otherwise
- * any unresolved value makes the result unresolved. Other bindings, events and
- * the markup of ng-container/ng-template never affect the result. Rule-specific
- * policy for unresolved results belongs to each detector.
+ * Whether the mechanisms in `policy` remove the element: `hidden` or
+ * `aria-hidden="true"` on the element or a rendered ancestor, or a
+ * `none`/`presentation` role on the element itself. A boolean policy means
+ * `hidden` and `aria-hidden` plus, when true, the presentation role. Any
+ * definite exclusion wins; otherwise any unresolved value makes the result
+ * unresolved. Other bindings, events and the markup of ng-container/ng-template
+ * never affect the result. Rule-specific policy for unresolved results belongs
+ * to each detector.
  */
 export function resolveAngularExclusion(
   element: Element,
   elementInfo: AngularTemplate["elementInfo"],
-  includePresentationRole = true,
+  policy: boolean | ExclusionPolicy = true,
 ): ExclusionResolution {
+  const { hidden, ariaHidden, presentationRole } = typeof policy === "boolean"
+    ? { hidden: true, ariaHidden: true, presentationRole: policy }
+    : policy;
   const causes: UnresolvedExclusionCause[] = [];
   let excluded = false;
   const check = (node: Element, info: AngularElementInfo, attribute: UnresolvedExclusionCause["attribute"],
@@ -229,9 +286,9 @@ export function resolveAngularExclusion(
   for (let current: Node | null = element; current && "tagName" in current; current = current.parentNode) {
     const info = elementInfo.get(current);
     if (!info) throw new Error(`Missing Angular metadata for <${current.tagName}>.`);
-    check(current, info, "hidden", () => true);
-    check(current, info, "aria-hidden", (value) => value.trim().toLowerCase() === "true");
-    if (current === element && includePresentationRole) {
+    if (hidden) check(current, info, "hidden", () => true);
+    if (ariaHidden) check(current, info, "aria-hidden", (value) => value.trim().toLowerCase() === "true");
+    if (current === element && presentationRole) {
       check(current, info, "role", (value) => /^(none|presentation)$/i.test(value.trim()));
     }
   }

@@ -101,3 +101,60 @@ export function imageLacksTextAlternative(altPresent: Tri, named: Tri): Tri;
 export function imageLacksTextAlternative(altPresent: Tri, named: Tri): Tri {
   return and(not(altPresent), not(named));
 }
+
+export const IFRAME_NAME_MESSAGE = "Iframe has no recognized accessible name. ";
+
+/** iframe-name: no non-blank naming attribute, and no `role` attribute of any value (a role changes the naming rules). */
+export function iframeLacksName(named: boolean, hasRole: boolean): boolean;
+export function iframeLacksName(named: Tri, hasRole: Tri): Tri;
+export function iframeLacksName(named: Tri, hasRole: Tri): Tri {
+  return and(not(named), not(hasRole));
+}
+
+/** tabindex-positive: a non-negative integer greater than zero, after trimming. */
+export function isPositiveTabIndex(value: string): boolean {
+  const trimmed = value.trim();
+  return /^\d+$/.test(trimmed) && Number(trimmed) > 0;
+}
+
+export const positiveTabIndexMessage = (value: string) => `Element uses positive tabindex="${value.trim()}". `;
+
+export const ARIA_HIDDEN_FOCUSABLE_MESSAGE = 'Focusable element has aria-hidden="true". ';
+
+export const isAriaHiddenTrue = (value: string) => value.trim().toLowerCase() === "true";
+
+/** A tabindex value as an integer, or undefined when it is not an integer (native focusability then applies). */
+export function parseTabIndex(value: string | undefined): number | undefined {
+  const trimmed = value?.trim();
+  return trimmed !== undefined && /^-?\d+$/.test(trimmed) ? Number(trimmed) : undefined;
+}
+
+/**
+ * Native focusability used by aria-hidden-focusable. `disabled` applies to any
+ * element; `inputHidden` is read for inputs and `hasHref` for anchors only.
+ */
+export function isNativelyFocusable(tagName: string, disabled: boolean, inputHidden: boolean, hasHref: boolean): boolean;
+export function isNativelyFocusable(tagName: string, disabled: Tri, inputHidden: Tri, hasHref: Tri): Tri;
+export function isNativelyFocusable(tagName: string, disabled: Tri, inputHidden: Tri, hasHref: Tri): Tri {
+  const byTag: Tri = ["button", "select", "textarea", "iframe"].includes(tagName) ? true
+    : tagName === "input" ? not(inputHidden)
+    : tagName === "a" ? hasHref
+    : false;
+  return and(not(disabled), byTag);
+}
+
+/** A valid integer tabindex decides focusability; otherwise native focusability applies. */
+export function isFocusable(tabIndex: number | undefined, native: boolean): boolean;
+export function isFocusable(tabIndex: number | undefined, native: Tri): Tri;
+export function isFocusable(tabIndex: number | undefined, native: Tri): Tri {
+  return tabIndex !== undefined ? tabIndex >= 0 : native;
+}
+
+export const clickableMessage = (tagName: string) => `Clickable <${tagName}> is missing keyboard support (tabindex/role). `;
+
+/** clickable-non-interactive: a clickable div/span without both a tabindex attribute and a non-blank role. */
+export function clickableLacksKeyboardSupport(hasTabIndex: boolean, hasRole: boolean): boolean;
+export function clickableLacksKeyboardSupport(hasTabIndex: Tri, hasRole: Tri): Tri;
+export function clickableLacksKeyboardSupport(hasTabIndex: Tri, hasRole: Tri): Tri {
+  return or(not(hasTabIndex), not(hasRole));
+}
