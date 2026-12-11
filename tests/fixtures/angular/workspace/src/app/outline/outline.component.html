@@ -1,0 +1,17 @@
+<article class="outline">
+  <h1>Approvals</h1>
+  <h3>Pending</h3>
+  @if (showSummary) {
+    <h2>Summary</h2>
+  }
+  <h4>Details</h4>
+  @if (archived) { <h2>Archived</h2> } @else { <h2>Active</h2> }
+  <h3>History</h3>
+  <app-filters></app-filters>
+  <h5>Filters</h5>
+  <div id="status"></div>
+  <span id="status"></span>
+  @if (editing) { <p id="note">Editing</p> } @else { <p id="note">Read only</p> }
+  @for (approver of approvers; track approver.id) { <div id="approver"><h4>Approver</h4></div> }
+  <section [id]="sectionId"></section>
+</article>

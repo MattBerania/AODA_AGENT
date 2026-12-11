@@ -199,3 +199,8 @@ export function tableLacksHeaders(hasData: Tri, hasHeader: Tri): Tri;
 export function tableLacksHeaders(hasData: Tri, hasHeader: Tri): Tri {
   return and(hasData, not(hasHeader));
 }
+export const duplicateIdMessage = (id: string) => `Duplicate id="${id}" found in document. `;
+export const headingOrderMessage = (previous: number, level: number) => `Heading level skipped from <h${previous}> to <h${level}>. `;
+
+/** heading-order: a heading more than one level deeper than the heading before it. */
+export const headingSkips = (previous: number, level: number) => level > previous + 1;

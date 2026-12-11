@@ -5,6 +5,7 @@ import type { AngularCompilerState } from "./angularCompiler";
 import { analyzeAngularTemplate, ANGULAR_RULE_IDS } from "./angularDetectors";
 import {
   ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector,
+  duplicateIdMessage, headingOrderMessage, headingSkips,
   EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, FORM_CONTROL_NAME_MESSAGE, IFRAME_NAME_MESSAGE, iframeLacksName,
   IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable,
   isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl, isCaptionsKind, MEDIA_CAPTIONS_MESSAGE,
@@ -482,11 +483,11 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
   let prevHeadingLevel = 0;
   for (const heading of headings) {
     const level = Number(heading.tagName[1]);
-    if (prevHeadingLevel > 0 && level > prevHeadingLevel + 1) {
+    if (prevHeadingLevel > 0 && headingSkips(prevHeadingLevel, level)) {
       addIssue(
         "heading-order",
         heading.sourceCodeLocation!.startTag!,
-        `Heading level skipped from <h${prevHeadingLevel}> to <h${level}>. `,
+        headingOrderMessage(prevHeadingLevel, level),
       );
     }
     prevHeadingLevel = level;
@@ -506,7 +507,7 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     if (group.length < 2) continue;
     group.sort((a, b) => a.sourceCodeLocation!.startTag!.startOffset - b.sourceCodeLocation!.startTag!.startOffset);
     for (const dup of group.slice(1)) {
-      addIssue("duplicate-id", dup.sourceCodeLocation!.startTag!, `Duplicate id="${idVal}" found in document. `);
+      addIssue("duplicate-id", dup.sourceCodeLocation!.startTag!, duplicateIdMessage(idVal));
     }
   }
 

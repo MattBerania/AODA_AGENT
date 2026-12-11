@@ -7,7 +7,7 @@ const fileUri = 'file:///repo/workspace/src/app/demo.component.html';
 const template = { kind: 'angular', evidence: 'templateUrl', source: '/repo/workspace/src/app/demo.component.ts' };
 const CHECKS = 'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, ' +
   'image-text-alternative, ' +
-  'button-name, link-name, iframe-name, form-control-name';
+  'button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id';
 const ADAPTED = CHECKS.split(', ');
 const COVERAGE = `Angular templates are currently checked for ${CHECKS} only. Other checks are not yet available for Angular templates.`;
 let ready;
@@ -216,8 +216,8 @@ test('Angular outcomes stay partial while detectors are adapted; unadapted rules
   assert.equal(scan('<img [attr.alt]="a"><img [hidden]="h">').reason, `${prefix} 2 checks depend on runtime values and were not decided.`);
 
   // Rules not yet adapted run on the HTML route only.
-  const unadapted = '<div id="a"></div><div id="a"></div><h1>A</h1><h3>C</h3><p style="color: #777; background-color: #888">x</p>';
-  assert.ok(scanHtml(unadapted).issues.length >= 3);
+  const unadapted = '<p style="color: #777; background-color: #888">x</p>';
+  assert.deepEqual(scanHtml(unadapted).issues.map(({ ruleId }) => ruleId), ['inline-text-contrast']);
   assert.deepEqual(scan(unadapted).issues, []);
 
   // Findings use the same rule metadata and message as the HTML route.
@@ -1179,4 +1179,311 @@ test('static markup gives the same table-headers and media-captions findings on 
     assert.deepEqual(found(scanHtml(source)), html, source);
     assert.deepEqual(found(scan(source)), angular, source);
   }
+});
+
+/** duplicate-id findings and notices as [start offset, cause] on single-line sources. */
+function duplicates(source) {
+  const outcome = scan(source);
+  assert.equal(outcome.status, 'partial', source);
+  const prefix = 'Duplicate Element ID not checked: depends on ';
+  return {
+    findings: outcome.issues.filter((issue) => issue.ruleId === 'duplicate-id').map((issue) => offset(source, issue.range.startLine, issue.range.startCharacter)),
+    notices: outcome.notices.slice(1).filter((notice) => notice.message.startsWith(prefix))
+      .map((notice) => [offset(source, notice.range.startLine, notice.range.startCharacter), notice.message.slice(prefix.length, -1)]),
+  };
+}
+const nth = (source, needle, index = 0) => {
+  let position = -1;
+  for (let count = 0; count <= index; count++) position = source.indexOf(needle, position + 1);
+  return position;
+};
+
+test('duplicate-id: static and constant ids, removal and property semantics, and no exclusion', () => {
+  for (const [source, needle, index = 0] of [
+    ['<div id="a"></div><span id="a"></span>', '<span'],
+    ['<div [id]="\'a\'"></div><span [attr.id]="\'a\'"></span>', '<span'],
+    ['<div id="a"></div><p id="{{ \'a\' }}"></p>', '<p'],
+    // Ids are trimmed, as on the HTML route.
+    ['<div id=" a "></div><span id="a"></span>', '<span'],
+    // Ids stay in the document when an element is hidden, aria-hidden or presentational (Angular route only).
+    ['<div hidden id="a"></div><span id="a"></span>', '<span'],
+    ['<div aria-hidden="true" id="a"></div><span role="presentation" id="a"></span>', '<span'],
+    // Unrelated dynamic bindings and events do not suppress the finding.
+    ['<div id="a" [class.x]="c" (click)="f()"></div><span id="a" [ngClass]="k" [attr.data-id]="d"></span>', '<span'],
+  ]) {
+    assert.deepEqual(duplicates(source), { findings: [nth(source, needle, index)], notices: [] }, source);
+  }
+  // Three copies: every later copy is reported, as on HTML.
+  const three = '<i id="a"></i><b id="a"></b><u id="a"></u>';
+  assert.deepEqual(duplicates(three).findings, [nth(three, '<b'), nth(three, '<u')]);
+  for (const source of [
+    '<div id="a"></div><span id="b"></span>',
+    // [attr.id]="null" removes the attribute; empty and blank ids are ignored, as on HTML.
+    '<div [attr.id]="null"></div><span [attr.id]="null"></span>',
+    '<div id=""></div><span id=""></span>',
+    '<div id="  "></div><span id="  "></span>',
+    // A binding overrides the static id.
+    '<div id="a" [id]="\'b\'"></div><span id="a"></span>',
+    '<div id="a" [attr.id]="null"></div><span id="a"></span>',
+    // A single dynamic id cannot collide with anything in this template.
+    '<div [id]="fieldId"></div>',
+  ]) {
+    assert.deepEqual(duplicates(source), { findings: [], notices: [] }, source);
+  }
+  const message = scan('<div id=" a "></div><span id="a"></span>').issues[0].message;
+  assert.equal(message, scanHtml('<div id=" a "></div><span id="a"></span>').issues[0].message);
+});
+
+test('duplicate-id: control-flow relationships', () => {
+  // A finding when one element renders whenever the other (the reported one) renders.
+  for (const [source, needle] of [
+    ['@if (x) { <div id="a"></div><span id="a"></span> }', '<span'],
+    ['@if (x) { <div id="a"></div> } <span id="a"></span>', '<div'],
+    ['<div id="a"></div> @if (x) { <span id="a"></span> }', '<span'],
+    ['<div id="a"></div><span *ngIf="x" id="a"></span>', '<span'],
+    ['<div id="a"></div> @switch (m) { @case (1) { <span id="a"></span> } }', '<span'],
+    ['<div id="a"></div> @defer { <span id="a"></span> }', '<span'],
+    ['<div id="a"></div> @if (x) { @if (y) { <span id="a"></span> } }', '<span'],
+    ['<div id="a"></div><app-panel><span id="a"></span></app-panel>', '<span'],
+    ['<ng-container><div id="a"></div></ng-container><span id="a"></span>', '<span'],
+  ]) {
+    assert.deepEqual(duplicates(source), { findings: [nth(source, needle)], notices: [] }, source);
+  }
+  // Mutually exclusive branches that render once never coexist.
+  for (const source of [
+    '@if (x) { <div id="a"></div> } @else { <span id="a"></span> }',
+    '@if (x) { <div id="a"></div> } @else if (y) { <span id="a"></span> }',
+    '@switch (m) { @case (1) { <div id="a"></div> } @default { <span id="a"></span> } }',
+    '@defer { <div id="a"></div> } @placeholder { <span id="a"></span> }',
+  ]) {
+    assert.deepEqual(duplicates(source), { findings: [], notices: [] }, source);
+  }
+  // Independent conditions, component hosts and template fragments may or may not coexist.
+  for (const [source, cause] of [
+    ['@if (x) { <div id="a"></div> } @if (y) { <span id="a"></span> }', 'id="a" on <div> (line 1), which may render with it (@if (y))'],
+    ['<div *ngIf="x" id="a"></div><span *ngIf="y" id="a"></span>', 'id="a" on <div> (line 1), which may render with it (*ngIf="y")'],
+    ['<app-x><div id="a"></div></app-x><app-y><span id="a"></span></app-y>',
+      'id="a" on <div> (line 1), which may render with it (projected into <app-y>)'],
+  ]) {
+    assert.deepEqual(duplicates(source), { findings: [], notices: [[nth(source, '<span'), cause]] }, source);
+  }
+  const fragment = '<div id="a"></div><ng-template #t><span id="a"></span></ng-template>';
+  assert.deepEqual(duplicates(fragment), { findings: [], notices: [[nth(fragment, '<span'),
+    'id="a" on <div> (line 1), which may render with it (<ng-template>) and 1 more']] });
+  assert.deepEqual(duplicates('<ng-template #t><b id="f"></b></ng-template>').notices.map(([, cause]) => cause),
+    ['an id in a template fragment (<ng-template>) that may render more than once']);
+});
+
+test('duplicate-id: loops, nested loops, @empty and exclusivity across iterations', () => {
+  for (const [source, needle, cause] of [
+    ['@for (i of items; track i) { <input id="q"> }', '<input', 'an id repeated by @for (items)'],
+    ['<li *ngFor="let i of items" id="x"></li>', '<li', 'an id repeated by *ngFor="items"'],
+    // Nested loops cite the innermost loop.
+    ['@for (g of groups; track g) { @for (i of g.items; track i) { <b id="x"></b> } }', '<b', 'an id repeated by @for (g.items)'],
+    // A loop's track expression does not make ids unique.
+    ['@for (i of items; track i.id) { <b id="x"></b> }', '<b', 'an id repeated by @for (items)'],
+  ]) {
+    assert.deepEqual(duplicates(source), { findings: [], notices: [[nth(source, needle), cause]] }, source);
+  }
+  // A pair in the same iteration is a finding; each copy may also repeat.
+  const pair = '@for (i of items; track i) { <div id="a"></div><span id="a"></span> }';
+  assert.deepEqual(duplicates(pair), { findings: [nth(pair, '<span')], notices: [[nth(pair, '<div'), 'an id repeated by @for (items)']] });
+  // A loop element and an element outside it coexist whenever the loop renders an iteration.
+  const outside = '<p id="a"></p> @for (i of items; track i) { <b id="a"></b> }';
+  assert.deepEqual(duplicates(outside).findings, [nth(outside, '<b')]);
+
+  // Exclusive branches are exclusive only within one iteration.
+  const iterations = '@for (i of items; track i.id) { @if (i.a) { <input id="email"> } @else { <select id="email"></select> } }';
+  assert.deepEqual(duplicates(iterations), { findings: [], notices: [
+    [nth(iterations, '<input'), 'an id repeated by @for (items)'],
+    [nth(iterations, '<select'), 'an id repeated by @for (items) and 1 more'],
+  ] });
+  // The cross-iteration pair is the second cause of the <select> notice; form-control-name cites it directly.
+  const iterationScan = scan(iterations).notices.find((notice) => notice.message.startsWith('Form Control Accessible Name'));
+  assert.match(iterationScan.message, /id="email" on <select> \(line 1\), which may render with it in another iteration of @for \(items\)/);
+
+  // @empty renders at most once at the top level, but repeats inside another loop.
+  const empty = '@for (i of items; track i) { <a id="x"></a> } @empty { <p id="x"></p> }';
+  assert.deepEqual(duplicates(empty), { findings: [], notices: [[nth(empty, '<a'), 'an id repeated by @for (items)']] });
+  const nestedEmpty = '@for (g of gs; track g) { @for (i of g.items; track i) { <a id="x"></a> } @empty { <p id="x"></p> } }';
+  assert.deepEqual(duplicates(nestedEmpty), { findings: [], notices: [
+    [nth(nestedEmpty, '<a'), 'an id repeated by @for (g.items)'],
+    [nth(nestedEmpty, '<p'), 'an id repeated by @for (gs) and 1 more'],
+  ] });
+});
+
+test('duplicate-id: dynamic ids get one consolidated notice when a collision is possible', () => {
+  const several = '<div [id]="a"></div><span [id]="b"></span><p id="c"></p><i [attr.id]="d"></i>';
+  assert.deepEqual(duplicates(several), { findings: [], notices: [[0, 'the runtime value of [id]="a" and 2 more']] });
+  // Identical expressions are not assumed to produce the same id.
+  assert.deepEqual(duplicates('<div [id]="fid"></div><span [id]="fid"></span>'),
+    { findings: [], notices: [[0, 'the runtime value of [id]="fid" and 1 more']] });
+  // A dynamic id inside a loop may repeat.
+  const loop = '@for (i of items; track i) { <div [id]="\'row-\' + i"></div> }';
+  assert.deepEqual(duplicates(loop).notices.map(([, cause]) => cause), ['the runtime value of [id]="\'row-\' + i"']);
+  // A property assignment of null renders an id; removing the attribute does not.
+  assert.equal(duplicates('<div [id]="null"></div><span id="x"></span>').notices.length, 1);
+  assert.equal(duplicates('<div [attr.id]="null"></div><span id="x"></span>').notices.length, 0);
+  // No collision is possible with ids that never render at the same time.
+  assert.deepEqual(duplicates('@if (x) { <div [id]="a"></div> } @else { <p id="c"></p> }'), { findings: [], notices: [] });
+});
+
+test('form-control-name uses the shared id index; possible duplicates are undecided', () => {
+  // Intentional 4.6 changes: a duplicate that may render with the control, including in another iteration,
+  // leaves its label association undecided instead of silently counting as possibly named (or being ignored).
+  assert.deepEqual(forRule('@if (a) { <input id="d"> } @if (b) { <span id="d"></span> }', 'form-control-name'), {
+    findings: [], notices: [['<input id="d">', 'id="d" on <span> (line 1), which may render with it (@if (b))']],
+  });
+  assert.deepEqual(forRule('@for (i of items; track i) { @if (i.a) { <input id="e"> } @else { <span id="e"></span> } }',
+    'form-control-name'), { findings: [], notices: [['<input id="e">',
+    'id="e" on <span> (line 1), which may render with it in another iteration of @for (items)']] });
+  // Unchanged: a coexisting duplicate counts as possibly named; an exclusive one is ignored.
+  assert.deepEqual(forRule('<input id="d"><span id="d"></span>', 'form-control-name'), { findings: [], notices: [] });
+  assert.deepEqual(forRule('@if (a) { <input id="d"> } @else { <span id="d"></span> }', 'form-control-name').findings,
+    ['<input id="d">']);
+});
+
+test('heading-order: sequences, branches, loops, fragments, projection and visibility', () => {
+  check('heading-order', 'h3', {
+    finding: [
+      '<h1>A</h1><h3>B</h3>',
+      ['<h2>A</h2><h4>B</h4>', 'h4'],
+      // A conditional heading is compared with the heading that always precedes it.
+      '<h1>A</h1> @if (x) { <h3>B</h3> }',
+      '<h1>A</h1><h3 *ngIf="x">B</h3>',
+      // The first loop iteration follows the heading before the loop.
+      '<h1>A</h1> @for (i of items; track i) { <h3>B</h3> }',
+      // Every possible predecessor skips a level.
+      ['<h2>A</h2> @if (a) { <h1>x</h1> } <h4>B</h4>', 'h4'],
+      ['<h1>A</h1><h2 [hidden]="x">B</h2><h4>C</h4>', 'h4'],
+      // An exhaustive group always renders one of its headings.
+      ['<h1>A</h1> @if (a) { <h2>x</h2> } @else { <h2>y</h2> } <h4>B</h4>', 'h4'],
+      // Within one branch, the branch's own heading precedes.
+      '@if (a) { <h1>x</h1><h3>y</h3> } @else { <h2>z</h2> }',
+      // A hidden heading is not part of the sequence.
+      '<h1>A</h1><h2 hidden>B</h2><h3>C</h3>',
+      '<h1>A</h1><h2 aria-hidden="true">B</h2><h3>C</h3>',
+      '<h1 [class.big]="b">A</h1><h3 (click)="t()" [attr.data-id]="i">B</h3>',
+    ],
+    clean: [
+      '<h1>A</h1><h2>B</h2><h3>C</h3>',
+      '<h3>A</h3><h1>B</h1>',
+      '<h3>First</h3>',
+      // Mutually exclusive headings are not consecutive.
+      '@if (a) { <h1>x</h1> } @else { <h3>y</h3> }',
+      '@if (a) { <h3>A</h3> } <h1>B</h1>',
+      '<h1>A</h1> @if (a) { <h2>x</h2> } @else { <h2>y</h2> } <h3>B</h3>',
+      '<h1>A</h1> @switch (m) { @case (1) { <h2>x</h2> } @default { <h2>y</h2> } } <h3>B</h3>',
+      '<h1>A</h1> @if (a) { <h2>x</h2> } @else if (b) { <h2>y</h2> } @else { <h2>z</h2> } <h3>B</h3>',
+      // A later heading in the same rendering always comes between an earlier one and this heading.
+      '<h3>A</h3> @for (i of items; track i) { <h2>x</h2><h3>y</h3> } <h4>C</h4>',
+      '<h1>A</h1><h3 hidden>B</h3>',
+      '<div hidden><h1>A</h1><h3>B</h3></div>',
+      '<h1>A</h1><h3 role="presentation">B</h3>',
+    ],
+    notice: [
+      // An exhaustive group whose branches disagree is undecided, citing its branches.
+      ['@if (a) { <h1>x</h1> } @else { <h2>y</h2> } <h3>B</h3>', 'a conditional <h1> (@if (a)) and 1 more'],
+      ['<h2>A</h2> @if (a) { <h2>x</h2> } @else { <h3>y</h3> } <h4>B</h4>', 'a conditional <h2> (@if (a)) and 1 more', 'h4'],
+      ['<h1>A</h1> @if (x) { <h2>B</h2> } <h3>C</h3>', 'a conditional <h2> (@if (x))'],
+      ['<h1>A</h1><h2 *ngIf="x">B</h2><h3>C</h3>', 'a conditional <h2> (*ngIf="x")'],
+      ['<h1>A</h1> @if (a) { <h2>x</h2> } @else if (b) { <h2>y</h2> } <h3>B</h3>', 'a conditional <h2> (@if (a)) and 1 more'],
+      // An exhaustive group counts only when every branch has a heading, one level deep.
+      ['<h1>A</h1> @if (a) { <h2>x</h2> } @else { <p>y</p> } <h3>B</h3>', 'a conditional <h2> (@if (a))'],
+      ['<h1>A</h1> @if (a) { @if (b) { <h2>x</h2> } @else { <h2>y</h2> } } @else { <h2>z</h2> } <h3>B</h3>',
+        'a conditional <h2> (@if (a)) and 2 more'],
+      // A heading that may be first is never a definite skip.
+      ['@if (a) { <h1>A</h1> } <h3>B</h3>', 'a conditional <h1> (@if (a))'],
+      ['<h1>A</h1><h2 [hidden]="x">B</h2><h3>C</h3>', '[hidden]="x" on <h2>'],
+      ['<h1>A</h1><h3 [hidden]="h">B</h3>', '[hidden]="h"'],
+      ['<h1>A</h1> @for (i of items; track i) { <h2>x</h2> } <h3>B</h3>', 'a conditional <h2> (@for (items))'],
+      // Later iterations follow the previous iteration's last heading, which may take another branch.
+      ['@for (i of items; track i) { <h3>B</h3><h1>C</h1> }', 'the last heading of the previous iteration of @for (items)'],
+      ['<section *ngFor="let s of sections"><h3>B</h3><h1>C</h1></section>',
+        'the last heading of the previous iteration of *ngFor="sections"'],
+      ['@for (i of items; track i) { @if (i.a) { <h1>x</h1> } @else { <h3>y</h3> } }',
+        'the last heading of the previous iteration of @for (items)'],
+      ['<h1>A</h1><ng-template #t><h3>B</h3></ng-template>', 'where the template fragment (<ng-template>) renders'],
+      ['<h1>A</h1><app-card><h2>x</h2></app-card><h3>B</h3>', 'an <h2> projected into <app-card>'],
+      // Content this template cannot see may add headings between them (F3).
+      ['<h1>A</h1><app-intro></app-intro><h3>B</h3>', 'the content of <app-intro>'],
+      ['<h1>A</h1><ng-content></ng-content><h3>B</h3>', 'content projected into <ng-content>'],
+      ['<h1>A</h1><ng-container *ngTemplateOutlet="t"></ng-container><h3>B</h3>', 'content rendered into <ng-container> by a directive'],
+      ['<div [hidden]="h"><h1>A</h1><h3>B</h3></div>', '[hidden]="h" on <div>'],
+    ],
+  });
+  assert.equal(scan('<h2>A</h2> @if (a) { <h1>x</h1> } <h4>B</h4>').issues[0].message.split('. ')[0],
+    'Heading level skipped from <h2> to <h4>');
+  assert.equal(scan('<h1>A</h1> @if (a) { <h2>x</h2> } @else { <h2>y</h2> } <h4>B</h4>').issues[0].message.split('. ')[0],
+    'Heading level skipped from <h2> to <h4>');
+});
+
+test('Phase 4.6 finding and notice ranges are exact with CRLF, surrogate pairs and multi-line start tags', () => {
+  const source = '<p>😀</p>\r\n<h1>A</h1>\r\n<h3\r\n  class="x">B</h3>\r\n<div id="a"></div><span\r\n  id="a"></span>\r\n@if (x) { <h2>C</h2> }\r\n<h4>D</h4>';
+  const outcome = scan(source);
+  assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]), [
+    ['heading-order', { startLine: 2, startCharacter: 0, endLine: 3, endCharacter: 12 }],
+    ['duplicate-id', { startLine: 4, startCharacter: 18, endLine: 5, endCharacter: 9 }],
+  ]);
+  assert.equal(text(source, outcome.issues[1].range), '<span\r\n  id="a">');
+  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 7, startCharacter: 0, endLine: 7, endCharacter: 4 }]);
+});
+
+test('static markup gives the same heading-order and duplicate-id findings on both routes, except documented differences', () => {
+  const ids = ['heading-order', 'duplicate-id'];
+  const relevant = (outcome) => outcome.issues.filter((issue) => ids.includes(issue.ruleId));
+  const corpus = [
+    '<h1>A</h1><h3>B</h3>',
+    '<h1>A</h1><h2>B</h2><h3>C</h3><h2>D</h2><h4>E</h4>',
+    '<h3>A</h3><h1>B</h1><h2>C</h2>',
+    '<h2>A</h2><h6>B</h6>',
+    '<h1>A</h1><h2 hidden>B</h2><h3>C</h3>',
+    '<h1>A</h1><div aria-hidden="true"><h2>B</h2></div><h3>C</h3>',
+    '<h1>A</h1><h2 role="none">B</h2><h4>C</h4>',
+    '<h1></h1><h3></h3>',
+    '<div id="a"></div><span id="a"></span>',
+    '<div id="a"></div><span id="b"></span><p id="a"></p><i id="a"></i>',
+    '<div id=" a "></div><span id="a"></span>',
+    '<div id=""></div><span id=""></span>',
+    '<svg><g id="a"></g></svg><div id="a"></div>',
+    '<ul>\r\n  <li id="x"></li><li\r\n    id="x"></li>\r\n</ul>\r\n<h1>A</h1>\r\n<h3\r\n  class="y">B</h3>',
+    '<p>😀😀</p><h2>A</h2><h4>B</h4>',
+  ];
+  for (const source of corpus) assert.deepEqual(relevant(scan(source)), relevant(scanHtml(source)), source);
+  for (const ruleId of ids) assert.ok(corpus.some((source) => scanHtml(source).issues.some((issue) => issue.ruleId === ruleId)), ruleId);
+
+  const found = (outcome) => relevant(outcome).map(({ ruleId }) => ruleId);
+  for (const [source, html, angular] of [
+    // Hidden, aria-hidden and presentational elements keep their ids (Angular route only).
+    ['<div hidden id="a"></div><span id="a"></span>', [], ['duplicate-id']],
+    ['<div aria-hidden="true"><b id="a"></b></div><span id="a"></span>', [], ['duplicate-id']],
+    // Component content between headings may add headings (F3): a notice on the Angular route.
+    ['<h1>A</h1><app-intro></app-intro><h3>B</h3>', ['heading-order'], []],
+    // Razor server-control exclusions apply to the HTML/Razor route only.
+    ['<div runat="server"><b id="a"></b></div><span id="a"></span>', [], ['duplicate-id']],
+  ]) {
+    assert.deepEqual(found(scanHtml(source)), html, source);
+    assert.deepEqual(found(scan(source)), angular, source);
+  }
+});
+
+test('large templates with nested control flow give stable results (stress test, no timing assertion)', () => {
+  const sections = [];
+  for (let index = 0; index < 220; index++) {
+    sections.push(`<section><h2>Section ${index}</h2>@if (show${index}) { <h3>Detail</h3> }` +
+      `@for (row of rows${index}; track row.id) { <div id="row-${index}"><input id="field"><span [id]="dynamic${index}"></span>` +
+      `<h4>Row</h4></div> } @empty { <p id="empty-${index}">None</p> }<label for="field">Field</label></section>`);
+  }
+  for (let index = 0; index < 120; index++) sections.push(`@if (flag${index}) { <h${2 + (index % 3)}>Conditional</h${2 + (index % 3)}> }`);
+  const source = sections.join('\n');
+  const outcome = scan(source);
+  assert.equal(outcome.status, 'partial');
+  // Every static id inside a loop may repeat; the 220 "field" inputs coexist with each other only across sections.
+  const counts = {};
+  for (const issue of outcome.issues) counts[issue.ruleId] = (counts[issue.ruleId] ?? 0) + 1;
+  assert.equal(counts['duplicate-id'] ?? 0, 0);
+  assert.equal(counts['heading-order'] ?? 0, 0);
+  const duplicateNotices = outcome.notices.filter((notice) => notice.message.startsWith('Duplicate Element ID'));
+  // 220 row ids and 220 field ids may repeat, plus one consolidated notice for the dynamic ids.
+  assert.equal(duplicateNotices.length, 441);
 });

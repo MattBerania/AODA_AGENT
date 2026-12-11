@@ -86,6 +86,7 @@ const expected = {
   '/repo/workspace/src/app/naming/naming.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/forms/forms.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/reports/reports.component.html': 'angular:convention:/repo/workspace/angular.json',
+  '/repo/workspace/src/app/outline/outline.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/projects/admin/src/app/panel.html': 'angular:templateUrl:/repo/workspace/projects/admin/src/app/admin-panel.ts',
   '/repo/workspace/nested/apps/widget/src/widget.component.html': 'angular:convention:/repo/workspace/nested/angular.json',
   '/repo/workspace/src/index.html': 'html',
@@ -333,7 +334,7 @@ test('current-file and repository scanning classify every fixture consistently; 
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
       assert.equal(current.status, 'partial', path);
-      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, image-text-alternative, button-name, link-name, iframe-name, form-control-name\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
+      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, image-text-alternative, button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
       assert.equal(host.collection.entries.get(document.uri).length, current.issues.length, path);
     } else {
       assert.notEqual(current.status, 'skipped', path);
@@ -380,6 +381,8 @@ test('current-file and repository scanning classify every fixture consistently; 
   assert.deepEqual(forms.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
     // The unresolved id could also match the conditional `alias` label, so both sources are cited.
     ['Form Control Accessible Name not checked: depends on the runtime value of [id]="countryId" and 1 more.', 7],
+    // Phase 4.6: the only dynamic id may collide with the template's static ids (one consolidated notice).
+    ['Duplicate Element ID not checked: depends on the runtime value of [id]="countryId".', 7],
     ['Form Control Accessible Name not checked: depends on a label that <mat-form-field> may provide.', 8],
     ['Form Control Accessible Name not checked: depends on the runtime value of [attr.aria-label]="notesLabel".', 10],
     ['Form Control Accessible Name not checked: depends on a conditional label (@if (showAlias)).', 13],
@@ -394,6 +397,15 @@ test('current-file and repository scanning classify every fixture consistently; 
     ['Data Table Missing Headers not checked: depends on a header cell in a template fragment (*matHeaderCellDef) and 1 more.', 14],
     ['Video Missing Captions Track not checked: depends on the runtime value of [kind]="demoKind" on <track>.', 24],
     ['Video Missing Captions Track not checked: depends on a conditional caption track (@if (hasCaptions)).', 25],
+  ]);
+  // The outline fixture exercises heading-order and duplicate-id (zero-based lines).
+  const outline = repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith('/outline.component.html'))];
+  assert.deepEqual(outline.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [['heading-order', 2], ['duplicate-id', 12]]);
+  assert.deepEqual(outline.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+    ['Heading Hierarchy Order not checked: depends on a conditional <h2> (@if (showSummary)).', 6],
+    ['Heading Hierarchy Order not checked: depends on the content of <app-filters>.', 10],
+    ['Duplicate Element ID not checked: depends on an id repeated by @for (approvers).', 14],
+    ['Duplicate Element ID not checked: depends on the runtime value of [id]="sectionId".', 15],
   ]);
   const razorOutcome = repository.outcomes.at(-1);
   assert.deepEqual(razorOutcome.issues, scanAccessibilityOutcome(razor, 'file:///repo/workspace/Views/contact.cshtml').issues);

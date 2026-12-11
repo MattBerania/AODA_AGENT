@@ -197,7 +197,10 @@ into parse5-shaped nodes that the existing detectors read:
   `@switch`, `@for`/`@empty` or `@defer` group), `conditional` (`*ngIf`,
   `ng-content` fallback), `repeated` (`@for`, `*ngFor`), `fragment`
   (`ng-template` and other structural directives) and `container`. Only
-  branches of the same exclusive group are mutually exclusive.
+  branches of the same exclusive group are mutually exclusive. Exclusive steps
+  also record the group's branch count and whether it is `exhaustive` (an `@if`
+  chain ending in `@else`, or `@switch` with `@default`). A `*ngFor` step's
+  expression is its `ngForOf` binding (`*ngFor="items"`).
 - A `*directive` element is visited once even though Angular wraps it in a
   template that shares its attributes.
 - Locations use Angular's UTF-16 offsets into the original text. Lines and
@@ -374,9 +377,11 @@ unavailable compiler and internal errors keep their earlier outcomes.
 | `empty-heading` | Supported (Phase 4.3) | Same verdict and message as HTML: an `h1`–`h6` with no possible name from its naming attributes or content (see "Name from content"). Any `role` or a missing closing tag makes the heading possibly named, as on HTML. |
 | `button-name` | Supported (Phase 4.3) | Same verdict and message as HTML: no possible name from naming attributes, content, a wrapping `<label>`, or a `<label for>` matching the button's `id` (label content is not validated, as on HTML). A dynamic `id` or `for` that may associate a label is undecided. |
 | `link-name` | Supported (Phase 4.3) | Same verdict and message as HTML for an anchor with an `href` (presence, or `routerLink` evidence as for `aria-hidden-focusable`) and no possible name. A bound `routerLink` that may be nullish makes the `href` undecided. |
-| `form-control-name` | Partial (Phase 4.4) | Same verdict and message as HTML for `select`, `textarea` and supported `input` types (a missing type is `text`; the type is lowercased, not trimmed; an unresolved `[type]` is undecided). A control is possibly named by a naming attribute, any `role`, a custom-element ancestor such as `mat-form-field` (undecided: the component may supply a label), a duplicate `id` that can render with it, or an associated label whose content may name it (see "Form control labels"). Partial because labels supplied by parent components or directives are not visible. |
+| `form-control-name` | Partial (Phase 4.4) | Same verdict and message as HTML for `select`, `textarea` and supported `input` types (a missing type is `text`; the type is lowercased, not trimmed; an unresolved `[type]` is undecided). A control is possibly named by a naming attribute, any `role`, a custom-element ancestor such as `mat-form-field` (undecided: the component may supply a label), a duplicate `id` that always renders with it (a duplicate that may render with it, including in another loop iteration, is undecided; Phase 4.6), or an associated label whose content may name it (see "Form control labels"). Partial because labels supplied by parent components or directives are not visible. |
 | `table-headers` | Partial (Phase 4.5) | Same verdict and message as HTML for a native `table` with data cells (`td`) and no header cells (`th`). Cells belong to the nearest table; nested tables are checked on their own. See "Table cells and caption tracks". Partial because rows and headers supplied by components, projection, outlets or Angular Material cell definitions are not visible. Custom table components (`<mat-table>`, `<app-table>`) are not checked. |
 | `media-captions` | Supported (Phase 4.5) | Same verdict and message as HTML: a `video` with no descendant `track` whose `kind` is `captions` (trimmed, case-insensitive; static, `[attr.kind]` or `[kind]`). `audio` is not checked, as on HTML. A caption track's source, language and content are not validated. |
+| `heading-order` | Partial (Phase 4.6) | Same skip test (`level > previous + 1`) and message as HTML, against the immediately preceding rendered heading. See "Heading order". Partial because headings rendered by components, projection or outlets are not visible. |
+| `duplicate-id` | Partial (Phase 4.6) | Same message as HTML for known, trimmed, non-empty ids (static, `[id]`, `[attr.id]`, literal interpolation) on HTML elements. See "Duplicate ids". Partial because dynamic ids and loop repetition can only be reported as undecided, and the analysis is limited to one template. |
 | All other rules | Not yet available | Not run on Angular templates. Ordinary HTML and CSHTML still run them. |
 
 Every rule is checked once per source element in every branch, loop and
@@ -450,6 +455,57 @@ Angular Material tables (`<table mat-table>`) define their cells in
 `*matHeaderCellDef`/`*matCellDef` fragments, so they are undecided; the
 component library's rendering is not simulated.
 
+**Rendering together** (`duplicate-id`, `heading-order`, and duplicate ids in
+`form-control-name`). Two elements are compared by their control-flow paths
+and their custom-element (projection) ancestors:
+
+| Relationship | Meaning |
+| --- | --- |
+| Different branches of one exclusive group, rendered once | Never together |
+| The same exclusive branches inside a shared loop or template fragment | May be together: each iteration or copy may take a different branch |
+| The same control flow (ignoring `ng-container`) | Always together |
+| One is nested under extra control flow or a component host the other lacks | Whenever the nested one renders, the other renders too |
+| Both have control flow or hosts the other lacks, or a template fragment separates them | May be together: static analysis cannot tell (for example `@if (a)` and `@if (!a)` are not recognized as exclusive) |
+
+**Duplicate ids.** Analysis is template-scoped: it compares ids within one
+template and does not establish application-wide id uniqueness.
+
+| Case | Result |
+| --- | --- |
+| Equal ids that are always together | Finding at the later element (as on HTML) |
+| Equal ids where one is nested | Finding at the nested element, whose rendering implies the duplicate |
+| Equal ids that may be together | Notice at the later element, citing the first possible duplicate |
+| Equal ids in exclusive branches rendered once | Nothing |
+| A static id inside `@for`/`*ngFor` (any loop, including an outer one around `@empty`) or a template fragment | Notice: the id may repeat. A loop's `track` expression does not make ids unique. |
+| Unresolved ids (`[id]="expr"`, conflicts, component inputs) | One consolidated notice per template, on the first unresolved id that may collide (repeated, or possibly together with another id). Identical expressions are not assumed to produce identical ids, nor different expressions different ids. |
+| `[attr.id]="null"`, absent, empty or blank ids | Ignored (the attribute is removed or empty). `[id]="null"` assigns the property, so it is unresolved. |
+
+Hidden, `aria-hidden` and presentational elements keep their ids, so they are
+not excluded.
+
+**Heading order.** For each heading, earlier headings are scanned backwards
+without enumerating rendering paths:
+
+- Excluded headings (`hidden`, `aria-hidden`, presentation role) and headings in
+  another branch of an exclusive group are skipped.
+- A heading that renders whenever this heading renders is the guaranteed
+  predecessor and ends the scan.
+- Conditional, repeated, projected, fragment and possibly hidden (D8) headings
+  are possible predecessors. A possible predecessor is dropped when a later
+  heading that renders whenever it renders comes between them.
+- When every branch of an exhaustive `@if`/`@else` or `@switch`/`@default`
+  group has a heading that renders whenever its branch renders (one level
+  deep), those headings together are the guaranteed predecessor. `@for`/`@empty`,
+  `@defer` and nested groups are not treated as exhaustive.
+
+| Situation | Result |
+| --- | --- |
+| A guaranteed predecessor exists and every candidate skips a level | Finding; the message names the guaranteed predecessor (the highest level of an exhaustive group) |
+| …but a component, `<ng-content>` or outlet that may add headings starts between them | Notice |
+| Some candidates skip | Notice citing the conditional predecessors |
+| No guaranteed predecessor (the heading may be first, or it is in a template fragment rendered elsewhere) | At most a notice |
+| A heading inside a loop | The first iteration is checked as above. Later iterations follow the previous iteration's last heading, which may take a different branch, so any skipping body heading adds a notice. |
+
 **Per-rule exclusion policy.** The HTML route skips an element for most rules
 when `hidden` or `aria-hidden="true"` is on it or an ancestor, or when it has a
 presentation role. On Angular templates each rule honours only the mechanisms
@@ -467,6 +523,8 @@ the focus order, and a presentation role is ignored on focusable elements.
 | `empty-heading` | Excludes | Excludes | Excludes (any role already makes it possibly named) |
 | `table-headers` | Excludes | Excludes | Excludes (as on HTML) |
 | `media-captions` | Excludes | Does not exclude | Does not exclude |
+| `heading-order` | Excludes (heading or ancestor; excluded predecessors are skipped) | Excludes | Excludes (as on HTML) |
+| `duplicate-id` | Does not exclude | Does not exclude | Does not exclude |
 | `button-name`, `link-name`, `form-control-name` | Excludes | Excludes | Does not exclude: ignored on focusable elements (any role already makes them possibly named) |
 
 An unresolved exclusion value (for example `[hidden]="collapsed"` on an
@@ -487,6 +545,10 @@ Intentional differences from the HTML route:
 - `table-headers` counts only a table's own cells. On the HTML route a header
   cell inside a nested table also counts for the outer table, so
   `<table><tr><td><table><tr><th>…` is reported only on the Angular route.
+- `duplicate-id` counts ids on hidden, `aria-hidden` and presentational
+  elements, which the HTML route skips. Razor `@` id skipping does not apply.
+- `heading-order` reports a notice instead of a finding when component,
+  projected or outlet content sits between the two headings.
 
 Limitations:
 
@@ -516,6 +578,14 @@ Limitations:
 - `media-captions` checks only that a caption track is declared. It does not
   load or validate the track file, and a track inside a custom element counts
   as possibly present.
+- `duplicate-id` and `heading-order` cannot see ids and headings in parent or
+  child components, so collisions and outline problems across components are
+  not detected. Correlated conditions (`@if (a)` and `@if (!a)`) are treated as
+  independent, which produces notices rather than findings. Loop cardinality is
+  unknown.
+- `form-control-name` evaluates every label for every control. A template with
+  hundreds of controls and labels sharing ids takes noticeably longer (about
+  0.3 s for 220 of each on the development machine).
 - Presence is not quality: `[alt]="null"` renders `alt="null"` and passes,
   as any static `alt` value does on the HTML route.
 - Notices are stored in the scan snapshot. The sidebar shows the `reason`,

@@ -92,6 +92,13 @@ export interface ControlFlowStep {
   readonly id: number;
   /** Branch index within an exclusive group. */
   readonly branch?: number;
+  /** Exclusive groups: the number of branches. */
+  readonly branches?: number;
+  /**
+   * Exclusive groups: one branch always renders (`@if` ending in `@else`,
+   * `@switch` with `@default`). `@for`/`@empty` and `@defer` are not marked.
+   */
+  readonly exhaustive?: boolean;
   /** For example `@else if`, `@empty`, `*ngSwitchCase` or `ng-template`. */
   readonly label: string;
   readonly expression?: string;
@@ -445,7 +452,8 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
     const bound = template.templateAttrs.filter((attribute) => attribute instanceof this.ng.TmplAstBoundAttribute);
     // Microsyntax names extend the directive name (ngFor, ngForOf), so the shortest is the directive.
     const key = template.templateAttrs.map((attribute) => attribute.name).sort((a, b) => a.length - b.length)[0]!;
-    const keyBinding = bound.find((attribute) => attribute.name === key);
+    // `*ngFor="let x of items"` binds `ngForOf`; the key `ngFor` has no expression.
+    const keyBinding = bound.find((attribute) => attribute.name === (key === "ngFor" ? "ngForOf" : key));
     const expression = keyBinding ? this.expression(keyBinding.value) : undefined;
     const markup = this.markup(literal, bound, [], [], template.variables);
     const [kind, construct] = key === "ngIf" ? ["conditional", "*ngIf"] as const
@@ -499,11 +507,12 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
     construct: "@if" | "@switch" | "@for" | "@defer",
     block: Ng.TmplAstBlockNode,
     branches: readonly { node: Ng.TmplAstBlockNode & { children: Ng.TmplAstNode[] }; label: string; expression?: string; extra?: ControlFlowStep }[],
+    exhaustive = false,
   ): void {
     const id = block.sourceSpan.start.offset;
     branches.forEach(({ node, label, expression, extra }, branch) => {
       const step: ControlFlowStep = {
-        kind: "exclusive", construct, id, branch, label, span: span(node.startSourceSpan),
+        kind: "exclusive", construct, id, branch, branches: branches.length, exhaustive, label, span: span(node.startSourceSpan),
         ...(expression !== undefined ? { expression } : {}),
       };
       this.within(extra ? [step, extra] : [step], node.children);
@@ -518,14 +527,14 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
         label: index === 0 ? "@if" : branch.expression ? "@else if" : "@else",
         ...(expression !== undefined ? { expression } : {}),
       };
-    }));
+    }), block.branches.length > 1 && !block.branches.at(-1)!.expression);
   }
 
   visitSwitchBlock(block: Ng.TmplAstSwitchBlock): void {
     this.exclusive("@switch", block, block.cases.map((branch) => {
       const expression = this.expression(branch.expression);
       return { node: branch, label: branch.expression ? "@case" : "@default", ...(expression !== undefined ? { expression } : {}) };
-    }));
+    }), block.cases.some((branch) => !branch.expression));
   }
 
   visitForLoopBlock(block: Ng.TmplAstForLoopBlock): void {

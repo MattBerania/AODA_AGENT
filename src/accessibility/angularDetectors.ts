@@ -9,6 +9,7 @@ import {
 } from "./angularValues";
 import {
   and, ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage,
+  duplicateIdMessage, headingOrderMessage, headingSkips,
   createIssueCollector, EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, FORM_CONTROL_NAME_MESSAGE, IFRAME_NAME_MESSAGE,
   iframeLacksName, IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue,
   isFocusable, isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl, isCaptionsKind, LINK_NAME_MESSAGE,
@@ -35,6 +36,10 @@ export type ContentReason =
   | "outlet-content"
   /** An id rendered once per repetition, so a `for` reference cannot reach every copy. */
   | "repeated-id"
+  /** An element with the same id that may render at the same time. */
+  | "possible-duplicate"
+  /** A heading that may or may not precede another one at runtime. */
+  | "heading-sequence"
   /** Content under control flow that may render zero times. */
   | "conditional-content";
 
@@ -170,6 +175,12 @@ interface RuleContext {
   readonly slots: ReadonlyMap<Element | null, readonly AngularProjectionSlot[]>;
   /** Content outlets by their nearest rendered ancestor. */
   readonly outlets: ReadonlyMap<Element | null, readonly AngularContentOutlet[]>;
+  /** Resolved ids of every element, built once per template and shared by duplicate-id and form-control-name. */
+  readonly ids: () => IdIndex;
+  /** duplicate-id facts per element, computed once per template. */
+  readonly duplicates: () => ReadonlyMap<Element, readonly Fact[]>;
+  /** heading-order verdicts per heading, computed once per template. */
+  readonly headingOrder: () => ReadonlyMap<Element, HeadingVerdict>;
 }
 
 const spanOf = ({ startOffset, endOffset }: { startOffset: number; endOffset: number }): OffsetSpan =>
@@ -180,11 +191,18 @@ function contentCause(element: Element, reason: ContentReason, span: OffsetSpan,
   return fact("unknown", [{ element, attribute: "#content", reason, span, description }]);
 }
 
-function stepDescription({ label, expression }: ControlFlowStep): string {
-  const shown = expression === undefined ? "" : truncate(expression.replace(/\s+/g, " ").trim(), 40);
-  if (label.startsWith("@")) return shown ? `${label} (${shown})` : label;
-  if (label.startsWith("*")) return shown ? `${label}="${shown}"` : label;
-  return `<${label}>`;
+const descriptions = new WeakMap<ControlFlowStep, string>();
+function stepDescription(step: ControlFlowStep): string {
+  let description = descriptions.get(step);
+  if (description === undefined) {
+    const { label, expression } = step;
+    const shown = expression === undefined ? "" : truncate(expression.replace(/\s+/g, " ").trim(), 40);
+    description = label.startsWith("@") ? (shown ? `${label} (${shown})` : label)
+      : label.startsWith("*") ? (shown ? `${label}="${shown}"` : label)
+      : `<${label}>`;
+    descriptions.set(step, description);
+  }
+  return description;
 }
 
 /**
@@ -323,6 +341,320 @@ function divergence(a: readonly ControlFlowStep[], b: readonly ControlFlowStep[]
   return { exclusive, onlyA: a.slice(index), onlyB: b.slice(index) };
 }
 
+const isCustom = (element: Element) => element.namespaceURI === HTML && element.tagName.includes("-");
+
+const hostCache = new WeakMap<Element, readonly Element[]>();
+/** Custom-element ancestors: content projected into them renders only if their component projects it. */
+function hosts(element: Element): readonly Element[] {
+  let result = hostCache.get(element);
+  if (!result) {
+    const found: Element[] = [];
+    for (let parent = element.parentNode; parent && "tagName" in parent; parent = parent.parentNode) {
+      if (isCustom(parent)) found.push(parent);
+    }
+    hostCache.set(element, result = found);
+  }
+  return result;
+}
+
+/** The innermost loop or template fragment, whose content may render more than once. */
+function repetition(flow: readonly ControlFlowStep[]): ControlFlowStep | undefined {
+  for (let index = flow.length - 1; index >= 0; index--) {
+    if (flow[index]!.kind === "repeated" || flow[index]!.kind === "fragment") return flow[index];
+  }
+  return undefined;
+}
+
+type Coexistence =
+  | { readonly kind: "never" }
+  /** `inner` renders only sometimes when the other side renders; whenever it renders, the other side renders too. */
+  | { readonly kind: "always"; readonly inner?: "a" | "b" }
+  | { readonly kind: "maybe"; readonly description: string; readonly span: OffsetSpan };
+
+/**
+ * Whether two elements render at the same time.
+ * - `never`: different branches of one exclusive group, rendered once. Inside a
+ *   shared loop or fragment each copy may take a different branch, so that is `maybe`.
+ * - `always`: the same control flow (ignoring `ng-container`), or one side is
+ *   nested under extra control flow or a component host. Whenever the inner
+ *   side renders, the outer side renders too.
+ * - `maybe`: both sides have control flow or hosts the other lacks, or a
+ *   template fragment separates them. Static analysis cannot tell.
+ */
+function coexistence(a: Element, aFlow: readonly ControlFlowStep[], b: Element, bFlow: readonly ControlFlowStep[]): Coexistence {
+  let index = 0;
+  while (index < aFlow.length && index < bFlow.length && aFlow[index] === bFlow[index]) index++;
+  const [x, y] = [aFlow[index], bFlow[index]];
+  if (x?.kind === "exclusive" && y?.kind === "exclusive" && x.id === y.id && x.branch !== y.branch) {
+    const shared = repetition(aFlow.slice(0, index));
+    return shared
+      ? { kind: "maybe", span: shared.span, description: `in another iteration of ${stepDescription(shared)}` }
+      : { kind: "never" };
+  }
+  const extra = (flow: readonly ControlFlowStep[]) => {
+    let first: ControlFlowStep | undefined;
+    let fragment: ControlFlowStep | undefined;
+    for (let position = index; position < flow.length; position++) {
+      const step = flow[position]!;
+      if (step.kind === "container") continue;
+      first ??= step;
+      if (step.kind === "fragment") fragment ??= step;
+    }
+    return { first, fragment };
+  };
+  const [aSteps, bSteps] = [extra(aFlow), extra(bFlow)];
+  const [aHosts, bHosts] = [hosts(a), hosts(b)];
+  const aHost = aHosts.length ? aHosts.find((host) => !bHosts.includes(host)) : undefined;
+  const bHost = bHosts.length ? bHosts.find((host) => !aHosts.includes(host)) : undefined;
+  const aExtra = aSteps.first !== undefined || aHost !== undefined;
+  const bExtra = bSteps.first !== undefined || bHost !== undefined;
+  const fragment = aSteps.fragment ?? bSteps.fragment;
+  if ((aExtra && bExtra) || fragment) {
+    const step = fragment ?? bSteps.first ?? aSteps.first;
+    if (step) return { kind: "maybe", span: step.span, description: `(${stepDescription(step)})` };
+    const host = (bHost ?? aHost)!;
+    return { kind: "maybe", span: spanOf(host.sourceCodeLocation!.startTag!), description: `(projected into <${host.tagName}>)` };
+  }
+  return { kind: "always", ...(aExtra ? { inner: "a" as const } : bExtra ? { inner: "b" as const } : {}) };
+}
+
+const lineOf = (element: Element) => element.sourceCodeLocation!.startLine;
+
+/** An element with the same id that may render at the same time as the checked element. */
+function possibleDuplicate(other: Element, id: string, relation: Extract<Coexistence, { kind: "maybe" }>): Fact {
+  return contentCause(other, "possible-duplicate", spanOf(other.sourceCodeLocation!.startTag!),
+    `id="${truncate(id, 40)}" on <${other.tagName}> (line ${lineOf(other)}), which may render with it ${relation.description}`);
+}
+
+function repeatedId(element: Element, step: ControlFlowStep): Fact {
+  return contentCause(element, "repeated-id", step.span, step.kind === "repeated"
+    ? `an id repeated by ${stepDescription(step)}`
+    : `an id in a template fragment (${stepDescription(step)}) that may render more than once`);
+}
+
+interface IdEntry {
+  readonly element: Element;
+  readonly details: AngularElementInfo;
+  readonly resolution: AttributeResolution;
+}
+
+interface IdIndex {
+  /** Known, non-empty id values (untrimmed) in source order. */
+  readonly known: ReadonlyMap<string, readonly IdEntry[]>;
+  /** Unresolved ids: bindings, conflicts and component inputs. */
+  readonly dynamic: readonly IdEntry[];
+}
+
+function buildIdIndex(template: AngularTemplate): IdIndex {
+  const known = new Map<string, IdEntry[]>();
+  const dynamic: IdEntry[] = [];
+  for (const element of template.elements) {
+    const details = info(element, template);
+    const resolution = resolveAngularAttribute(element, details, "id");
+    // `[attr.id]="null"` removes the attribute; a missing id cannot collide.
+    if (resolution.state === "missing") continue;
+    const entry = { element, details, resolution };
+    if (resolution.state === "unresolved") dynamic.push(entry);
+    else if (resolution.value !== "") { const same = known.get(resolution.value); if (same) same.push(entry); else known.set(resolution.value, [entry]); }
+  }
+  return { known, dynamic };
+}
+
+/**
+ * duplicate-id facts per element, for the HTML-namespace elements the HTML
+ * route checks. Ids are trimmed, as on HTML; there is no exclusion, because
+ * ids stay in the document when an element is hidden.
+ * - A pair that always coexists is a finding at the element whose rendering
+ *   implies the duplicate: the inner one, or the later one when neither is inner.
+ * - A pair that may coexist is a notice at the later element.
+ * - A static id inside a loop or template fragment may repeat: a notice.
+ * - Unresolved ids get one consolidated notice, on the first one that may
+ *   collide within this template.
+ */
+function analyzeDuplicates(context: RuleContext): Map<Element, Fact[]> {
+  const result = new Map<Element, Fact[]>();
+  const add = (element: Element, value: Fact) => { const list = result.get(element); if (list) list.push(value); else result.set(element, [value]); };
+  const checked = (entry: IdEntry) => entry.element.namespaceURI === HTML && entry.element.sourceCodeLocation?.startTag !== undefined;
+  const index = context.ids();
+
+  const groups = new Map<string, IdEntry[]>();
+  for (const entries of index.known.values()) {
+    for (const entry of entries) {
+      if (!checked(entry) || entry.resolution.state !== "known") continue;
+      const value = entry.resolution.value.trim();
+      if (value !== "") { const group = groups.get(value); if (group) group.push(entry); else groups.set(value, [entry]); }
+    }
+  }
+  const others: IdEntry[] = [];
+  // One possible duplicate already makes an element undecided; the first earlier one is cited.
+  const possible = new Set<Element>();
+  for (const [value, group] of groups) {
+    group.sort((a, b) => a.element.sourceCodeLocation!.startOffset - b.element.sourceCodeLocation!.startOffset);
+    others.push(...group);
+    group.forEach((later, position) => {
+      const repeat = repetition(later.details.controlFlow);
+      if (repeat) add(later.element, repeatedId(later.element, repeat));
+      for (const earlier of group.slice(0, position)) {
+        const relation = coexistence(earlier.element, earlier.details.controlFlow, later.element, later.details.controlFlow);
+        if (relation.kind === "always") add(relation.inner === "a" ? earlier.element : later.element, fact(true));
+        else if (relation.kind === "maybe" && !possible.has(later.element)) {
+          possible.add(later.element);
+          add(later.element, possibleDuplicate(earlier.element, value, relation));
+        }
+      }
+    });
+  }
+
+  // Identical expressions are not assumed to produce identical ids, nor different expressions different ids.
+  const dynamic = index.dynamic.filter(checked);
+  others.push(...dynamic);
+  const uncertain = dynamic.filter((entry) => repetition(entry.details.controlFlow) !== undefined ||
+    others.some((other) => other !== entry &&
+      coexistence(entry.element, entry.details.controlFlow, other.element, other.details.controlFlow).kind !== "never"));
+  if (uncertain.length > 0) {
+    add(uncertain[0]!.element, fact("unknown", uncertain.flatMap(({ element, resolution }) => unresolvedCauses(element, "id", resolution))));
+  }
+  return result;
+}
+
+const headingLevel = (heading: Element) => Number(heading.tagName[1]);
+
+interface HeadingVerdict {
+  readonly fact: Fact;
+  /** The guaranteed predecessor's level, for the finding message. */
+  readonly previous?: number;
+}
+
+interface Candidate {
+  readonly element: Element;
+  readonly level: number;
+  readonly causes: readonly DecisionCause[];
+  /** Renders whenever its own control flow renders (no unresolved exclusion). */
+  readonly reliable: boolean;
+}
+
+function headingCause(heading: Element, step: ControlFlowStep): DecisionCause {
+  const noun = step.kind === "fragment" ? `an <${heading.tagName}> in a template fragment` : `a conditional <${heading.tagName}>`;
+  return { element: heading, attribute: "#content", reason: "heading-sequence", span: spanOf(heading.sourceCodeLocation!.startTag!),
+    description: `${noun} (${stepDescription(step)})` };
+}
+
+/**
+ * heading-order, HTML's source-order comparison with the immediately preceding
+ * rendered heading. For each heading, earlier headings are scanned backwards:
+ * excluded and mutually exclusive ones are skipped; one that renders whenever
+ * this heading renders is the guaranteed predecessor and ends the scan; others
+ * (conditional, repeated, projected, in a fragment, or with an unresolved
+ * exclusion) are possible predecessors. A possible predecessor is dropped when
+ * a later one that renders whenever it renders comes between them. When every
+ * branch of an exhaustive `@if`/`@else` or `@switch`/`@default` group (one
+ * level deep) has a guaranteed heading, those headings together act as the
+ * guaranteed predecessor.
+ * - Finding: a guaranteed predecessor exists and every candidate skips a level,
+ *   with no component, projected or outlet content in between (F3).
+ * - Notice: only some candidates skip, the heading may be first, or later loop
+ *   iterations may follow a heading that skips.
+ */
+function analyzeHeadingOrder(context: RuleContext): Map<Element, HeadingVerdict> {
+  const { template } = context;
+  const headings = template.elements.filter((element) =>
+    element.namespaceURI === HTML && /^h[1-6]$/.test(element.tagName) && element.sourceCodeLocation?.startTag);
+  const result = new Map<Element, HeadingVerdict>();
+  if (headings.length === 0) return result;
+  const hidden = new Map(headings.map((heading) => [heading, excluded(heading, template, ALL)]));
+  const flowOf = (element: Element) => info(element, template).controlFlow;
+  const invisible = [
+    ...template.elements.filter(isCustom).map((element) => ({ start: element.sourceCodeLocation!.startOffset, flow: flowOf(element),
+      cause: contentCause(element, "component-content", spanOf(element.sourceCodeLocation!.startTag!), `the content of <${element.tagName}>`) })),
+    ...template.projectionSlots.map((slot) => ({ start: slot.span.start, flow: slot.controlFlow,
+      cause: contentCause(slot.parent ?? headings[0]!, "projected-content", slot.span, "content projected into <ng-content>") })),
+    ...template.contentOutlets.map((outlet) => ({ start: outlet.span.start, flow: outlet.controlFlow,
+      cause: contentCause(outlet.parent ?? headings[0]!, "outlet-content", outlet.span, "content rendered into <ng-container> by a directive") })),
+  ];
+
+  headings.forEach((heading, position) => {
+    const level = headingLevel(heading);
+    const flow = flowOf(heading);
+    const possible: Candidate[] = [];
+    const groups = new Map<number, Map<number, Candidate>>();
+    let guaranteed: Candidate[] | undefined;
+
+    for (let index = position - 1; index >= 0 && !guaranteed; index--) {
+      const earlier = headings[index]!;
+      const exclusion = hidden.get(earlier)!;
+      if (exclusion.value === true) continue;
+      const earlierFlow = flowOf(earlier);
+      const { exclusive, onlyA, onlyB } = divergence(earlierFlow, flow);
+      // Within one rendering; later loop iterations are handled below.
+      if (exclusive) continue;
+      // A later candidate that renders whenever this one does comes between it and the heading.
+      if (possible.some((candidate) => candidate.reliable && (() => {
+        const relation = coexistence(earlier, earlierFlow, candidate.element, flowOf(candidate.element));
+        return relation.kind === "always" && relation.inner !== "b";
+      })())) continue;
+
+      const steps = onlyA.filter(({ kind }) => kind !== "container");
+      const fragment = onlyB.find(({ kind }) => kind === "fragment");
+      const host = hosts(earlier).find((candidateHost) => !hosts(heading).includes(candidateHost));
+      const causes: DecisionCause[] = [];
+      if (fragment) {
+        causes.push({ element: heading, attribute: "#content", reason: "heading-sequence", span: fragment.span,
+          description: `where the template fragment (${stepDescription(fragment)}) renders` });
+      }
+      if (exclusion.value === "unknown") causes.push(...exclusion.causes);
+      if (steps[0]) causes.push(headingCause(earlier, steps[0]));
+      if (host) {
+        causes.push({ element: earlier, attribute: "#content", reason: "component-content", span: spanOf(host.sourceCodeLocation!.startTag!),
+          description: `an <${earlier.tagName}> projected into <${host.tagName}>` });
+      }
+      const candidate: Candidate = { element: earlier, level: headingLevel(earlier), causes, reliable: exclusion.value === false };
+      if (causes.length === 0) {
+        guaranteed = [candidate];
+        break;
+      }
+      possible.push(candidate);
+      // F4: a guaranteed heading in one branch of an exhaustive group, one level deep.
+      const [group, ...rest] = steps;
+      if (!fragment && !host && candidate.reliable && group?.kind === "exclusive" && group.exhaustive && rest.length === 0) {
+        const branches = groups.get(group.id) ?? new Map<number, Candidate>();
+        groups.set(group.id, branches);
+        if (!branches.has(group.branch!)) branches.set(group.branch!, candidate);
+        if (branches.size === group.branches) guaranteed = [...branches.values()];
+      }
+    }
+
+    const all = [...new Set([...possible, ...guaranteed ?? []])];
+    const skips = (candidate: Candidate) => headingSkips(candidate.level, level);
+    let first: Fact;
+    let previous: number | undefined;
+    if (!all.some(skips)) {
+      first = fact(false);
+    } else if (guaranteed && all.every(skips)) {
+      previous = Math.max(...guaranteed.map(({ level: candidateLevel }) => candidateLevel));
+      const after = Math.min(...guaranteed.map(({ element }) => element.sourceCodeLocation!.startOffset));
+      const between = invisible.filter(({ start, flow: contentFlow }) =>
+        start > after && start < heading.sourceCodeLocation!.startOffset && !divergence(contentFlow, flow).exclusive);
+      first = between.length ? combine(or, between.map(({ cause }) => cause)) : fact(true);
+    } else {
+      // A guaranteed group's members carry their branch as a cause; a single guaranteed heading has none.
+      first = fact("unknown", (guaranteed ? all : possible.filter(skips)).flatMap(({ causes }) => causes));
+    }
+
+    // Later iterations of a loop around this heading follow the previous iteration's last heading.
+    const wraps: Fact[] = [];
+    for (const step of flow) {
+      if (step.kind !== "repeated" || guaranteed?.every(({ element }) => flowOf(element).includes(step))) continue;
+      const body = headings.filter((candidate) => flowOf(candidate).includes(step) && hidden.get(candidate)!.value !== true);
+      if (body.some((candidate) => headingSkips(headingLevel(candidate), level))) {
+        wraps.push(contentCause(heading, "heading-sequence", step.span,
+          `the last heading of the previous iteration of ${stepDescription(step)}`));
+      }
+    }
+    result.set(heading, { fact: combine(or, [first, ...wraps]), ...(previous !== undefined ? { previous } : {}) });
+  });
+  return result;
+}
+
 /** form-control-name applies to selects, textareas and supported input types; an unresolved input type is undecided. */
 function supportedControl(control: Element, details: AngularElementInfo): Fact {
   if (control.tagName !== "input") return fact(isSupportedFormControl(control.tagName, undefined));
@@ -390,14 +722,24 @@ function formControlMayHaveName(control: Element, details: AngularElementInfo, c
   }
 
   const id = resolveAngularAttribute(control, details, "id");
-  // Duplicate ids that can render together prevent a definite association (HTML parity: possibly named).
-  if (id.state === "known" && id.value !== "" && context.template.elements.some((other) => {
-    if (other === control) return false;
-    const otherDetails = info(other, context.template);
-    const otherId = resolveAngularAttribute(other, otherDetails, "id");
-    return otherId.state === "known" && otherId.value === id.value &&
-      !divergence(details.controlFlow, otherDetails.controlFlow).exclusive;
-  })) facts.push(fact(true));
+  // Duplicate ids prevent a definite association (HTML parity: possibly named). A duplicate that may or may
+  // not render with the control, including one in another loop iteration, leaves the association undecided.
+  if (id.state === "known" && id.value !== "") {
+    let possible = false;
+    for (const other of context.ids().known.get(id.value) ?? []) {
+      if (other.element === control) continue;
+      const relation = coexistence(control, details.controlFlow, other.element, other.details.controlFlow);
+      if (relation.kind === "always") {
+        facts.push(fact(true));
+        break;
+      }
+      // One possible duplicate already leaves the association undecided; cite the first.
+      if (relation.kind === "maybe" && !possible) {
+        possible = true;
+        facts.push(possibleDuplicate(other.element, id.value, relation));
+      }
+    }
+  }
 
   for (const label of context.template.elements) {
     if (label.tagName !== "label") continue;
@@ -540,7 +882,7 @@ interface AngularRule {
   /** The verdict before exclusion. */
   readonly violates: (element: Element, details: AngularElementInfo, context: RuleContext) => Fact;
   /** The HTML route's finding message; called only for a definite violation. */
-  readonly message: (element: Element, details: AngularElementInfo) => string;
+  readonly message: (element: Element, details: AngularElementInfo, context: RuleContext) => string;
 }
 
 const ALL = { hidden: true, ariaHidden: true, presentationRole: true } as const;
@@ -661,6 +1003,30 @@ const RULES: readonly AngularRule[] = [
     },
     message: () => FORM_CONTROL_NAME_MESSAGE,
   },
+  {
+    id: "heading-order",
+    // As on HTML: hidden, aria-hidden and presentation headings are not part of the outline.
+    exclusion: ALL,
+    applies: (element) => /^h[1-6]$/.test(element.tagName),
+    violates: (heading, _details, context) => context.headingOrder().get(heading)!.fact,
+    message: (heading, _details, context) => {
+      const { previous } = context.headingOrder().get(heading)!;
+      if (previous === undefined) throw new Error("A heading-order finding requires a guaranteed predecessor.");
+      return headingOrderMessage(previous, headingLevel(heading));
+    },
+  },
+  {
+    id: "duplicate-id",
+    // Ids stay in the document when an element is hidden, aria-hidden or presentational.
+    exclusion: { hidden: false, ariaHidden: false, presentationRole: false },
+    applies: () => true,
+    violates: (element, _details, context) => combine(or, [...context.duplicates().get(element) ?? []]),
+    message: (element, details) => {
+      const id = resolveAngularAttribute(element, details, "id");
+      if (id.state !== "known") throw new Error("A duplicate-id finding requires a known id.");
+      return duplicateIdMessage(id.value.trim());
+    },
+  },
 ];
 
 /** Rules adapted for Angular templates so far. Phase 4 adds the others incrementally. */
@@ -677,7 +1043,16 @@ export function evaluateAngularTemplate(template: AngularTemplate): AngularDecis
     for (const item of items) map.set(item.parent, [...map.get(item.parent) ?? [], item]);
     return map;
   };
-  const context: RuleContext = { template, slots: byParent(template.projectionSlots), outlets: byParent(template.contentOutlets) };
+  const lazy = <T>(compute: () => T) => {
+    let value: T | undefined;
+    return () => (value ??= compute());
+  };
+  const context: RuleContext = {
+    template, slots: byParent(template.projectionSlots), outlets: byParent(template.contentOutlets),
+    ids: lazy(() => buildIdIndex(template)),
+    duplicates: lazy(() => analyzeDuplicates(context)),
+    headingOrder: lazy(() => analyzeHeadingOrder(context)),
+  };
   const decisions: AngularDecision[] = [];
   for (const element of template.elements) {
     if (element.namespaceURI !== HTML || !element.sourceCodeLocation?.startTag) continue;
@@ -689,7 +1064,7 @@ export function evaluateAngularTemplate(template: AngularTemplate): AngularDecis
       const { value, causes } = combine(and, [negate(excluded(element, template, rule.exclusion)), violation]);
       if (value === false) continue;
       decisions.push(value === true
-        ? { ruleId: rule.id, element, verdict: true, causes, message: rule.message(element, details) }
+        ? { ruleId: rule.id, element, verdict: true, causes, message: rule.message(element, details, context) }
         : { ruleId: rule.id, element, verdict: value, causes });
     }
   }
