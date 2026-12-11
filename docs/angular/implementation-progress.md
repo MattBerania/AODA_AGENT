@@ -1,7 +1,7 @@
 # OPS AODA Agent: Angular Implementation Progress
 
-**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: steps 4.1–4.4 approved with manual verification passed (4.4 committed as `abfea08`); step 4.5 (`table-headers`, `media-captions`) committed as `13c56de`, with manual verification **not recorded**; step 4.6 (`heading-order`, `duplicate-id`) implemented (2026-12-11) and awaiting review and manual verification.  
-**Current phase:** Phase 4 — Existing detector compatibility (step 4.6 Ready for review)  
+**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: steps 4.1–4.7 approved with manual verification passed (4.5 committed as `13c56de`, 4.6 as `cf5a1e6`; 4.7 not yet committed). Step 4.8 not started; it requires approval.  
+**Current phase:** Phase 4 — Existing detector compatibility (step 4.7 approved; step 4.8 not started)  
 **Owner:** Matthew  
 **Target:** eApprovals (Angular 18)  
 **Initial milestone:** Thursday, December 10, 2026
@@ -16,7 +16,7 @@ Read alongside [`implementation-plan.md`](implementation-plan.md) and the reposi
 | 1 | Angular template identification | Implemented | Implemented 2026-12-09; accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 410 of 410 at the time (394 existing + 16 new). **Outstanding verification:** no dedicated Phase 1 Extension Development Host check is recorded. See the log entry. |
 | 2 | Angular parsing | Implemented | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 423 of 423 at the time. **Extension Development Host:** Matthew confirmed (2026-12-09) that the compiler loads and `archive.component.html` parsed two elements. **Outstanding verification:** the other Section 8 manual steps, the minimum VS Code 1.95 host and VSIX packaging. See the log entries. |
 | 3 | Dynamic value handling | Implemented | Implemented 2026-12-09 (decisions D1–D9 approved); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 435 of 435 at the time. No extension-visible change, so no Extension Development Host check was needed. See the log entry. |
-| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) approved (committed as `7e63f29`). **Step 4.4** (`form-control-name`) approved; Matthew completed the Extension Development Host verification successfully (2026-12-10; committed as `abfea08`). **Step 4.5** (`table-headers`, `media-captions`) committed by Matthew as `13c56de` (`npm test` 465 of 465); its Extension Development Host verification is **not recorded** (Section 8 of the 4.5 log). **Step 4.6** (`heading-order`, `duplicate-id`; decisions F1–F8 approved 2026-12-11) Ready for review: `npm run typecheck` exits 0; `npm test` passes 474 of 474 (465 existing, with intentional updates to the shared coverage text, two "unadapted rule" examples and the consistency test's `forms` and new `outline` fixture expectations; + 9 new, including a stress test). **Outstanding:** 4.5 and 4.6 Extension Development Host checks. See the log entries. |
+| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) approved (committed as `7e63f29`). **Step 4.4** (`form-control-name`) approved; Matthew completed the Extension Development Host verification successfully (2026-12-10; committed as `abfea08`). **Step 4.5** (`table-headers`, `media-captions`) approved and committed by Matthew as `13c56de` (`npm test` 465 of 465); Matthew reported the Extension Development Host verification passed (recorded 2026-12-11). **Step 4.6** (`heading-order`, `duplicate-id`; decisions F1–F8 approved 2026-12-11) approved; Matthew reported the Extension Development Host verification passed; committed as `cf5a1e6` (`npm test` 474 of 474). **Step 4.7** (`inline-text-contrast`) approved by Matthew (2026-12-11); he reported the Section 8 Extension Development Host verification passed. `npm run typecheck` exits 0; `npm test` passes 481 of 481 (474 existing, with intentional updates to the shared coverage text, the two "unadapted rule" examples (now `meta-viewport-zoom`) and the consistency test's new `status` fixture expectations; + 7 new). Not yet committed. **Outstanding:** step 4.8. See the log entries. |
 | 5 | Scanner integration | Not started | Adapted-rule findings already reach current-page, repository and automatic rescans through the existing paths (decision E1). The remaining Phase 5 scope is not started. |
 | 6 | Testing and validation | Not started | Incremental tests required in all earlier phases |
 
@@ -71,6 +71,9 @@ Allowed status values: Not started, In progress, Blocked, Ready for review, Impl
 | Shared id index (F7) | **Approved 2026-12-11:** `duplicate-id` and `form-control-name` share one id index; a duplicate that may render with a control leaves its label association undecided. |
 | Stress test (F8) | **Approved 2026-12-11:** included, without timing assertions. |
 | Exclusivity across loop iterations | **Required 2026-12-11 (Matthew):** exclusive branches inside a shared loop or fragment are exclusive only within one iteration or copy. Implemented in `coexistence()`. |
+| Angular styling precedence (4.7) | **Verified 2026-12-11** against the Angular style-precedence guide and `findStylingValue()`/`isStylingValuePresent()` in `@angular/core` 18.2.x `render3/instructions/styling.ts`: `[style.prop]` beats a `[style]` map, which beats the static `style`; template bindings beat directive host bindings. Only `undefined` delegates to a lower level; `null` and `''` remove the property, including a static declaration. NgStyle (`@angular/common`) writes with `Renderer2.setStyle`/`removeStyle` outside that order and removes on `null` or `undefined`. `[attr.style]` replaces the attribute. |
+| Bound geometry (4.7) | **Implementation decision 2026-12-11 (for review):** styling bindings that only set box geometry (`width`, `height`, `min-`/`max-` sizes, `margin*`, `padding*`) never affect the contrast verdict, so an unrelated layout binding never suppresses a finding. Static declarations keep the HTML subset exactly, so a static `width` still leaves the paragraph unchecked (documented difference). |
+| Pure interpolation in contrast (4.7) | **Implementation decision 2026-12-11 (for review):** a paragraph whose only text is `{{ expr }}` is undecided (notice), not "counts as text" as the Phase 4 plan table said: the value may render blank, and unresolved values never produce findings. Literal text around an interpolation counts. |
 | Document-level rules on component templates (E9) | **Approved 2026-12-09:** `document-language`, `document-title`, `landmark-main` and `meta-viewport-zoom` are not applicable and not run (to be recorded at 4.8) |
 | Review cadence (E10) | **Approved 2026-12-09:** stop for review after 4.1, 4.3, 4.6 and 4.8 |
 | Phase status recording (E11) | **Approved 2026-12-09 with refinement:** Phases 1–3 are recorded as Implemented, with outstanding verification retained (Section 1) |
@@ -117,7 +120,7 @@ Shared parser coupling for all rules: detectors read parse5 `Element` fields (`t
 | `link-name` | 2.4.4, 4.1.2 | `a[href]` with no possible name | Treat `routerLink`, `[routerLink]`, `[href]` and `[attr.href]` as a link destination. Content handling is the same as `button-name`. | Router directives are inferred by name only | Requires adaptation | **Supported (Phase 4.3, 2026-12-10).** Shared message with HTML; `href` by presence, plus `routerLink` evidence on anchors (static; non-null literal, array/object literal or interpolation binding); a possibly nullish `[routerLink]` or `[attr.href]` is undecided. Content as `button-name`. Exclusion and differences as `button-name`. Tests as above. |
 | `iframe-name` | 4.1.2 | Nonblank `title` or ARIA naming attribute | Resolve `[title]`, `[attr.title]` and `[attr.aria-*]`. A dynamic `aria-hidden` makes the result uncertain. | — | Requires adaptation (attribute resolution only) | **Supported (Phase 4.2, 2026-12-09).** Shared verdict with HTML (naming attributes by resolved value; any `role` by presence skips). Exclusion: `hidden`, `aria-hidden` (element/ancestors); any role. Dynamic names, roles or exclusions that can change the verdict produce notices. Differences: Razor `runat`/`asp-*` only. Tests: `tests/angularDetectors.test.cjs` (finding, clean, notice, control-flow, location, parity) and the `interactions` fixture. |
 | `form-control-name` | 4.1.2 | Label `for`/`id` association, wrapping label, naming attributes, `type` subset | Handle dynamic `[id]`, `[for]`/`[attr.for]`, a bound `[type]` (unknown type means skip), and Material wrappers such as `mat-form-field` (custom elements are already uncertain). | Labels supplied by parent components or directives are invisible | Requires adaptation | **Partial (Phase 4.4, 2026-12-10).** Shared supported-type list and message with HTML; three-valued port of `formControlMayHaveName`. Labels via `for`/`id` (static, `[for]`/`[htmlFor]`, `[attr.for]`, `[id]`, `[attr.id]`) or wrapping; unresolved values on either side are undecided. An explicit association is absent across exclusive branches and undecided for a conditional label or a control in a loop. A bound `[type]` is undecided (the Phase 4 plan's notice policy, rather than the Phase 0 "skip"). `mat-form-field` and other custom ancestors are undecided. Angular forms bindings neither name nor suppress. Exclusion: `hidden`, `aria-hidden` (element/ancestors). Differences: Razor `runat`/`asp-*` only. Partial: parent-component and directive labels are invisible. Tests: `tests/angularDetectors.test.cjs` and the `forms` fixture. |
-| `inline-text-contrast` | 1.4.3 | Warning-level review check. It runs only on `.html` URIs whose own file has no `<style>` or `<link rel=stylesheet>` (`hasStylesheet`), and never on `.cshtml` (`tests/inlineContrast.test.cjs` lines 86–87 and 115–120). It reads a `<p>` that has only nonblank text children, no inline-styled ancestor, and a quoted `style` with exactly one hex `color` and one hex `background-color`. It reports ratios below 3:1 at the foreground token. The message reports *declared* values and asks for rendered review. | The adapter must supply the `style` attribute's source location (`sourceCodeLocation.attrs.style`) and raw text. `[style]`, `[style.color]`, `[style.background-color]`, `[attr.style]` and `[ngStyle]` on the paragraph or an ancestor make the result unknown (no finding), matching the existing ancestor-style exclusion. Interpolated text counts as text. | Component and global stylesheets are invisible. Inline declarations override non-`!important` stylesheet rules, so the declared pair is still measurable. Stylesheet `!important`, background images and opacity can change the rendered result, which the existing warning wording already defers to review. | **Requires adaptation (partial; reassessed 2026-12-09).** Static inline declarations stay analyzable. Whether to enable it on the Angular route needs a policy decision (Section 5). The existing file-local stylesheet gate would normally pass, but `.cshtml` is excluded entirely, possibly because layouts supply stylesheets (assumption; the reason is not documented in code). | Not assessed |
+| `inline-text-contrast` | 1.4.3 | Warning-level review check. It runs only on `.html` URIs whose own file has no `<style>` or `<link rel=stylesheet>` (`hasStylesheet`), and never on `.cshtml` (`tests/inlineContrast.test.cjs` lines 86–87 and 115–120). It reads a `<p>` that has only nonblank text children, no inline-styled ancestor, and a quoted `style` with exactly one hex `color` and one hex `background-color`. It reports ratios below 3:1 at the foreground token. The message reports *declared* values and asks for rendered review. | The adapter must supply the `style` attribute's source location (`sourceCodeLocation.attrs.style`) and raw text. `[style]`, `[style.color]`, `[style.background-color]`, `[attr.style]` and `[ngStyle]` on the paragraph or an ancestor make the result unknown (no finding), matching the existing ancestor-style exclusion. Interpolated text counts as text. | Component and global stylesheets are invisible. Inline declarations override non-`!important` stylesheet rules, so the declared pair is still measurable. Stylesheet `!important`, background images and opacity can change the rendered result, which the existing warning wording already defers to review. | **Requires adaptation (partial; reassessed 2026-12-09).** Static inline declarations stay analyzable. Whether to enable it on the Angular route needs a policy decision (Section 5). The existing file-local stylesheet gate would normally pass, but `.cshtml` is excluded entirely, possibly because layouts supply stylesheets (assumption; the reason is not documented in code). | **Partial (Phase 4.7, 2026-12-11).** Shared declaration reader, threshold and message with HTML (`readInlineDeclarations`, `contrastTooLow`, `inlineContrastMessage`); findings sit on the foreground token. Colours resolve under Angular styling precedence (Section 2): static `style`, `[style.color]`/`[style.background-color]` (and camelCase), `[style]` maps, and `[ngStyle]` object literals with literal values; `undefined` delegates, `null`/`''` remove. Unresolved colours, non-geometry style bindings, opaque maps, `[attr.style]`, NgStyle competing with a template binding, and unresolved ancestor styling are undecided. Text: static or mixed text applies; pure interpolation, conditional text or child elements, projection, outlets and `[innerHTML]`/`[textContent]` are undecided. Stylesheet gate: `<style>` and stylesheet links in the template (a bound `rel` is undecided). Exclusion: `hidden` only (approved E5 table). Differences: aria-hidden and presentation paragraphs are checked; bound geometry is ignored; Razor `runat`/`asp-*`. Partial: component, global and directive styles are invisible. Tests: `tests/angularDetectors.test.cjs` and the `status` fixture. |
 | `document-language` | 3.1.1 | Explicit `<html>` only | None. Component templates do not contain `<html>`, and `index.html` stays on the HTML route. | — | Directly reusable (normally not applicable) | Not assessed |
 | `document-title` | 2.4.2 | Explicit `<head>` only | None. Angular titles come from routing or the Title service. | Cannot verify a runtime title | Directly reusable (normally not applicable) | Not assessed |
 | `landmark-main` | 1.3.1, 2.4.1 | Explicit `<body>` only | None. Must not be extended to per-component checks. | App-level landmarks span templates | Directly reusable (normally not applicable) | Not assessed |
@@ -151,7 +154,9 @@ Phase 4.4 (2026-12-10): `form-control-name` is Partial.
 
 Phase 4.5 (2026-12-10): `media-captions` is Supported and `table-headers` is Partial.
 
-Phase 4.6 (2026-12-11): `heading-order` and `duplicate-id` are Partial. Angular compatibility count: **13 of the 14 applicable detectors** adapted (8 Supported, 5 Partial); the 4 document-level detectors are not applicable (E9, recorded at 4.8). The remaining applicable detector (`inline-text-contrast`) is not run on Angular templates yet (Angular status **Not assessed**).
+Phase 4.6 (2026-12-11): `heading-order` and `duplicate-id` are Partial.
+
+Phase 4.7 (2026-12-11): `inline-text-contrast` is Partial. Angular compatibility count: **14 of the 14 applicable detectors** adapted (8 Supported, 6 Partial); the 4 document-level detectors are not applicable (E9, recorded at 4.8). Adapting every applicable detector does not make a template verified accessible: outcomes stay `partial` until step 4.8 settles the outcome policy, and undecided checks remain notices.
 
 Duplicate IDs and heading-order follow the control-flow rules in plan Section 5.1. Report only what holds in every rendering in which the related elements appear. Exclusive branches are not compared. Independent, repeated and fragment-separated pairs are unknown.
 
@@ -204,12 +209,14 @@ Approved items are recorded in Section 2. The following remain open:
 | CRLF / UTF-16 span fidelity of Angular source spans | **Verified 2026-12-09 (Phase 2):** Angular offsets index the original string (CRLF is not normalized in offsets). Ranges are recomputed from offsets; tests cover LF/CRLF, surrogate pairs and multiline tags. |
 | Extension host ESM loading | **Partially verified 2026-12-09:** Matthew confirmed in the Extension Development Host that the compiler loads and `archive.component.html` parsed two elements. The other Section 8 steps (`help.html`, repository scan) and the minimum VS Code 1.95 host are not recorded as checked. Earlier, the automated `--extensionTestsPath` run could not start because VS Code 1.149.0 was mid-update. |
 | eApprovals access and representative fixtures | Not available in this workspace; use synthetic fixtures until authorized samples are provided |
-| Bradley coordination | Not required for the scanner changes: `fixProposals.ts`/`agentUI.ts` depend only on `ruleId`, ranges and the snapshot shape, all unchanged. **To raise with Bradley (Phases 4.1–4.2):** (1) `fixProposals.ts` line 178 verifies a fix only when the rescan is `analyzed`; Angular outcomes are `partial` throughout Phase 4, so Angular fixes report "applied", never "verified". (2) A proposed static attribute does not take effect when a binding overrides it, for example a static `alt` with `[attr.alt]="null"`, or a static `tabindex="0"`/`role` added beside `[tabIndex]`/`[attr.role]`; the rescan keeps the finding. Fixes for Angular should edit or remove the binding instead. (3) Angular notices are in the snapshot (`notices`), and the sidebar shows only `reason`. **UI coordination items before Phase 5 (2026-12-11):** with 13 rules adapted, consider (a) an "undecided checks" list in the sidebar, grouped by rule, with clickable notice ranges, kept visually distinct from confirmed findings; (b) whether a consolidated notice (dynamic ids) should link to every cited source; (c) wording that the absence of findings in a partial outcome is not compliance. Notices stay out of Problems unless Bradley and Matthew decide otherwise. No change to Bradley's files was made. |
+| Bradley coordination | Not required for the scanner changes: `fixProposals.ts`/`agentUI.ts` depend only on `ruleId`, ranges and the snapshot shape, all unchanged. **To raise with Bradley (Phases 4.1–4.2):** (1) `fixProposals.ts` line 178 verifies a fix only when the rescan is `analyzed`; Angular outcomes are `partial` throughout Phase 4, so Angular fixes report "applied", never "verified". (2) A proposed static attribute does not take effect when a binding overrides it, for example a static `alt` with `[attr.alt]="null"`, or a static `tabindex="0"`/`role` added beside `[tabIndex]`/`[attr.role]`; the rescan keeps the finding. Fixes for Angular should edit or remove the binding instead. (3) Angular notices are in the snapshot (`notices`), and the sidebar shows only `reason`. **UI coordination items before Phase 5 (2026-12-11):** with 13 rules adapted, consider (a) an "undecided checks" list in the sidebar, grouped by rule, with clickable notice ranges, kept visually distinct from confirmed findings; (b) whether a consolidated notice (dynamic ids) should link to every cited source; (c) wording that the absence of findings in a partial outcome is not compliance. Notices stay out of Problems unless Bradley and Matthew decide otherwise. **Contrast fixes (Phase 4.7, 2026-12-11):** Angular contrast findings keep the HTML contract: the range is the foreground hex token, whether it sits in the static `style`, in a `[style.color]` string literal, or in a `[style]`/`[ngStyle]` object literal, so the existing hex-only replacement edits the token in place (`tests/angularDetectors.test.cjs` replaces the token and rescans for each source). A token is reported only when it is the effective value; a static colour that a binding may override yields a notice, not a finding, so no fix is offered for runtime-dependent styles. Fixes still report "applied", not "verified", while outcomes are `partial`. Not verified: the Copilot prompt and Apply flow on Angular contrast findings (Bradley's area). No change to Bradley's files was made. |
 | Probable-directive evidence (E8) | **Resolved 2026-12-09:** heuristic rejected; limitation documented. |
 | RouterLink on non-anchor elements | **Deferred 2026-12-10 (Matthew).** RouterLink adds `tabindex="0"` to non-anchor hosts. It is not modelled, so `clickable-non-interactive` may report a `(click)` + `routerLink` `div` as missing `tabindex`. |
 | Exhaustive branches in name from content | Open (low priority). `@if { A } @else { B }` and `@switch` with `@default` always render one branch, but content in them is undecided (notice). The adapter now records `exhaustive`/`branches` (Phase 4.6), so this could reuse the heading-order approach later. |
 | Dynamic IDs in `duplicate-id` (E3 exception) | **Resolved 2026-12-11 (F6):** consolidated notice. |
-| `form-control-name` label-loop cost | Open (before 4.7 or Phase 6). `formControlMayHaveName()` evaluates every label for every control (pre-existing since 4.4). A pathological template with 220 controls and 220 labels sharing one id takes about 0.3 s to evaluate. Indexing labels by resolved `for` value would remove it without behaviour change. |
+| `form-control-name` label-loop cost | Open, **deferred to Phase 4.8 (Matthew, 2026-12-11)**. `formControlMayHaveName()` evaluates every label for every control (pre-existing since 4.4). A pathological template with 220 controls and 220 labels sharing one id takes about 0.3 s to evaluate. Indexing labels by resolved `for` value would remove it without behaviour change. |
+| Native `<template>` content on Angular | Open (Phase 4.8). Pre-existing for every Angular rule: content inside a native `<template>` element (inert in browsers; parse5 keeps it out of the HTML route's traversal) is checked on Angular, for example `<template><img></template>` reports `image-text-alternative`. Confirmed during 4.7 and asserted as a documented difference in the contrast parity test. Rare in Angular templates, which use `ng-template`. |
+| Outcome once every applicable detector is adapted | Open (Phase 4.8, E2/E9). After 4.7 the file-level notice still says other checks are unavailable, which remains true for the 4 document-level rules. Step 4.8 decides whether a template with no decision notices becomes `analyzed` and how the not-applicable rules are worded. 4.7 did not change outcome semantics. |
 
 ## 6. Milestone progress
 
@@ -222,7 +229,7 @@ Approved items are recorded in Section 2. The following remain open:
 
 ### Stretch target
 
-- [ ] All statically compatible existing detectors adapted. *(13 of 14 applicable after Phase 4.6.)*
+- [ ] All statically compatible existing detectors adapted. *(14 of 14 applicable after Phase 4.7, approved and manually verified 2026-12-11; stays open until 4.8 records the not-applicable document rules.)*
 - [ ] Current-file, repository-wide and automatic rescanning integrated.
 - [ ] Angular automated tests established and existing regressions passing.
 - [ ] Initial authorized eApprovals validation performed.
@@ -804,7 +811,7 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
   - Exhaustive header branches (`@if { th } @else { th }`) are undecided.
   - Rows rendered entirely by components or projection are not reported.
   - `*ngFor` steps show without their expression in notices, because the adapter records only the key binding.
-- **Developer review:** Committed by Matthew as `13c56de` (2026-12-11). Manual Extension Development Host verification is **not recorded**; it stays open until Matthew confirms it.
+- **Developer review:** Committed by Matthew as `13c56de` (2026-12-11). Matthew reported the Extension Development Host verification passed (recorded 2026-12-11 with the Phase 4.7 request).
 - **Next action:** Step 4.6 (approved 2026-12-11).
 
 ### 2026-12-11 — Phase 4.6: `heading-order`, `duplicate-id`
@@ -901,8 +908,74 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
   - One level of exhaustive groups.
   - Component headings are invisible.
   - The pre-existing `form-control-name` label-loop cost (Section 5).
-- **Developer review:** Pending
-- **Next action:** Matthew reviews 4.6 and runs the Section 8 manual check (review gate E10 for 4.6). Phase 4.7 (`inline-text-contrast`) must not start without approval.
+- **Developer review:** Approved by Matthew (2026-12-11); he reported the Section 8 Extension Development Host verification passed; committed as `cf5a1e6`.
+- **Next action:** Step 4.7 (approved 2026-12-11).
+
+### 2026-12-11 — Phase 4.7: `inline-text-contrast`
+
+- **Status:** Approved (implemented 2026-12-11; manual verification passed 2026-12-11).
+- **Branch / commit:** `Angular_Integration`, uncommitted on top of `cf5a1e6`. Baseline verified before changes: clean tree, `npm run typecheck` exit 0, `npm test` 474 of 474.
+- **Summary:**
+  - `inline-text-contrast` runs on the Angular route with the HTML check's subset, threshold, message and token location.
+  - Colours come from the static `style` or from Angular styling bindings under Angular's precedence, verified against the Angular guide and the 18.2.x runtime source (Section 2).
+  - Every applicable detector is now adapted (14 of 14: 8 Supported, 6 Partial). Outcomes stay `partial`; 4.8 settles the outcome policy.
+- **Behaviour (three-valued):**
+  - **Finding:** a `<p>` with direct non-blank text and no child element, no inline-styled ancestor, no stylesheet in the template, no other declaration (box geometry bindings aside), and an effective opaque hex foreground and background measuring below 3:1. Reported at the effective foreground token.
+  - **Precedence:** `[style.prop]` over a `[style]` map over the static `style`. `undefined` delegates; `null` and `''` remove. NgStyle object literals override the static style; NgStyle and a template binding on the same property is undecided (write order). A lone `[attr.style]="null"` removes the static style; any other `[attr.style]` is undecided.
+  - **Undecided (notice at the start tag):** an unresolved colour, a non-geometry style binding with an unresolved value (it may be null), opaque `[style]`/`[ngStyle]` maps and style interpolation, unresolved ancestor styling, a bound `rel` on a `<link>`, pure interpolated text, conditional text or child elements, projection, outlets, `[innerHTML]`/`[textContent]`, and an unresolved `hidden` (D8).
+  - **Not checked (silent, as HTML):** a static `style` outside the subset, constant values outside the subset (named or translucent colours, units, numbers, unparsed strings, other constant declarations), a missing colour, element children, statically styled ancestors, stylesheets, `hidden`.
+  - **Unrelated dynamics never suppress:** events, class bindings, `[ngClass]`, attribute and id bindings, references, geometry style bindings.
+- **Files changed and why:**
+  - `src/accessibility/inlineContrast.ts`: `readInlineDeclarations()` split out of `readInlineContrast()` (unchanged behaviour).
+  - `src/accessibility/detectorCore.ts`: `relLoadsStylesheet`, `contrastTooLow`, `inlineContrastMessage`.
+  - `src/accessibility/scanner.ts`: the HTML route uses them (behaviour-preserving extraction).
+  - `src/accessibility/angular.ts`: the template keeps its `source` and a `stylesheets` flag (Angular removes `<style>` and relative stylesheet links from the nodes); object-literal bindings record their `entries`.
+  - `src/accessibility/angularDetectors.ts`:
+    - style resolution: `cssProperty()`, `boundStyleValue()`, `addsDeclaration()`, `ownStyles()`;
+    - applicability: `paragraphHasOnlyText()`, `ancestorStyled()`, the lazy template `stylesheet` fact;
+    - `contrastVerdict()` (memoized per paragraph) and the rule, placed in the HTML route's order;
+    - an optional rule `location`, so a finding can sit on a token rather than the start tag.
+  - `tests/angularDetectors.test.cjs`: 7 new tests (precedence, unrelated bindings, text, ancestors/visibility/stylesheets, control flow and ranges, the fix token contract, parity); the shared coverage constant and the "unadapted rule" example (now `meta-viewport-zoom`).
+  - `tests/angularParsing.test.cjs`: "unadapted rule" example and reason text.
+  - `tests/angularTemplates.test.cjs`: reason text; the new `status` fixture's findings (exact ranges) and notices.
+  - `tests/fixtures/angular/workspace/src/app/status/status.component.html` (new) and README.
+  - `docs/scanner-reference.md`: status row, "Inline text contrast" section, exclusion row, differences and limitations.
+- **Tests / commands / actual results:**
+  - `npm run typecheck` exited 0.
+  - `npm test` passed 481 of 481 with exit 0.
+  - Every manual-check edit in Section 8 was run through the scanner beforehand.
+  - No expectation in `tests/scanner.test.cjs` or `tests/inlineContrast.test.cjs` changed.
+- **Acceptance criteria (step 4.7), each covered by tests:**
+  - static insufficient and sufficient contrast; the 3:1 boundary and message rounding (parity corpus);
+  - constant foreground and background bindings (dash-case, camelCase, padded literals, uppercase hex);
+  - dynamic colour bindings; precedence (binding over static, map over static, `undefined` delegation through map and static);
+  - removal (`null`, `''`, map `null`, NgStyle `undefined`, `[attr.style]="null"`);
+  - supported (`[style]`/`[ngStyle]` object literals) and unsupported (opaque, string, interpolated) map forms;
+  - static, mixed, constant, pure-interpolated and conditional text; child elements; projection, outlets, `[innerHTML]`;
+  - visibility (`hidden`, `[hidden]` literal and unresolved, ancestor `[attr.hidden]`); aria-hidden/presentation not excluded;
+  - ancestor styling (static, constant, unresolved, removal, geometry); stylesheets (`<style>`, `<style>` in `@if`, relative and absolute links, `alternate StyleSheet`, bound `rel`, non-stylesheet links);
+  - unrelated attributes, events and geometry; once per source element in branches, loops and fragments;
+  - exact CRLF, surrogate-pair and multi-line token and notice ranges;
+  - the remediation token contract (replace the token, rescan, no finding) for static, bound, map and NgStyle sources;
+  - a 27-snippet static parity corpus (including the existing inline-contrast cases and CRLF/LF ranges, compared as whole issues), with the documented differences asserted;
+  - current-page/repository consistency for the `status` fixture.
+  - **Remaining:** Section 8 manual check.
+- **Self-review:**
+  - **Bug found and fixed during development:** projected or outlet content was counted only as possible child elements, so `<p style="…"><ng-content></ng-content></p>` was silently unchecked. It now also counts as possible text (notice).
+  - **Precedence and uncertainty:** each source is resolved per property; an unresolved source is undecided only when every other condition would give a finding (Kleene AND), and decided `false` conditions drop it.
+  - **False-positive controls:** findings require an effective, located, opaque hex pair; a colour that any source may override is undecided; constant values outside the subset are not measured; static parity holds for every HTML test case.
+  - **False-positive risks:** component, global and directive host styles are invisible (as on HTML for external CSS); a static colour beside an unrecognized directive that sets styles; text-shadow or background images from stylesheets.
+  - **False-negative risks:** constant colours written as named or `rgb()` values; a static `style` outside the subset whose extra declaration a binding removes; ancestor host bindings of components; NgStyle and template bindings competing (notice).
+- **Deviations from the approved plan:**
+  - The Phase 4 plan table said "interpolated text counts as text" and "style bindings on the `p` … make the result unknown". Now pure interpolation is a notice, and constant bindings are resolved under verified precedence (findings at the bound token). Both follow the 4.7 instructions.
+  - Bound box geometry is ignored (Section 2, for review); static geometry still leaves the paragraph unchecked.
+  - `AngularDecision` and `AngularRule` gained an optional location; the adapter gained `source`, `stylesheets` and `entries`.
+- **Limitations:**
+  - Inline styles only; component, global and directive host styles, inheritance and computed styles are not evaluated.
+  - Only opaque hex colours; font size and weight are not modelled (the 3:1 threshold already holds for large text).
+  - `<template>` content is checked on Angular (pre-existing for every rule; Section 5).
+- **Developer review:** Approved by Matthew (2026-12-11); he reported the Section 8 Extension Development Host verification passed. Not yet committed.
+- **Next action:** Phase 4.8 must not start without Matthew's approval.
 
 ### Entry template (copy for future sessions)
 
@@ -923,48 +996,50 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ## 8. Next session
 
-Phase 4.6 is implemented and ready for review. Manual Extension Development Host verification of 4.6 has **not** been performed, and 4.5's is not recorded (see its log entry). Phases 4.1–4.4 are approved; Phases 1–3 are implemented, with outstanding verification listed in Section 1.
+Phase 4.7 is approved, and Matthew reported its manual Extension Development Host verification passed (2026-12-11); it is not yet committed. Phases 4.1–4.7 are approved with manual verification passed; Phases 1–3 are implemented, with outstanding verification listed in Section 1. The 4.7 review items and manual steps below are kept for reference.
 
 1. Review:
-   - `coexistence()`, `analyzeDuplicates()` and `analyzeHeadingOrder()` in `src/accessibility/angularDetectors.ts`
-   - the exclusive-step fields in `src/accessibility/angular.ts`
-   - the 4.6 tests in `tests/angularDetectors.test.cjs`
-2. **Manual Phase 4.6 check (Extension Development Host).**
+   - `ownStyles()`, `boundStyleValue()` and `contrastVerdict()` in `src/accessibility/angularDetectors.ts`
+   - `readInlineDeclarations()` in `src/accessibility/inlineContrast.ts`
+   - the 4.7 tests at the end of `tests/angularDetectors.test.cjs`
+   - the two implementation decisions for review in Section 2 (bound geometry, pure interpolation)
+2. **Manual Phase 4.7 check (Extension Development Host).**
    - Select **Run OPS AODA Agent (manual Angular copy)** and press F5. It recreates `%TEMP%\ops-aoda-manual` and opens it. Wait for the compiler to load. Edit only this copy.
-   - Open `workspace/src/app/outline/outline.component.html` and run **OPS AODA: Scan Current Page**.
-     - Expect "partial scan. 2 findings", with a reason listing 13 checks and ending "4 checks depend on runtime values and were not decided."
-     - Expect these Problems entries:
-       - **Heading Hierarchy Order** on line 3 (`<h3>Pending</h3>`, "skipped from <h1> to <h3>")
-       - **Duplicate Element ID** on line 13 (`<span id="status">`)
-     - Expect no entry on lines 9 (exhaustive `@if`/`@else` before it) or 14 (exclusive `id="note"`).
+   - Open `workspace/src/app/status/status.component.html` and run **OPS AODA: Scan Current Page**.
+     - Expect "partial scan. 3 findings", with a reason listing 14 checks (including `inline-text-contrast`) and ending "5 checks depend on runtime values and were not decided."
+     - Expect three **Inline Text Contrast Review** warnings in Problems, each highlighting only the foreground hex token:
+       - line 2: `#999999` ("Declared foreground #999999 on background #ffffff measures 2.85:1")
+       - line 4: `#aaaaaa` inside `[style.color]="'#aaaaaa'"` (2.32:1)
+       - line 8: `#bbbbbb` (1.92:1), despite the `(click)`, `[class.active]` and `[style.width.px]` bindings
+     - Expect no entry on lines 3 (sufficient contrast), 13 (`[style.color]="null"` removes the colour) or 14 (a child `<a>` element).
      - Expect undecided checks (notices, not in Problems) on:
-       - line 7: a conditional `<h2>` (`@if (showSummary)`)
-       - line 11: the content of `<app-filters>`
-       - line 15: an id repeated by `@for (approvers)`
-       - line 16: `[id]="sectionId"`
-   - Automatic rescans, one edit at a time, undoing each before the next (edits to two lines count as one edit):
+       - line 5: `[style.color]="statusColour"`
+       - line 6: `{{ statusMessage }}`
+       - line 7: `[hidden]="collapsed"`
+       - line 9: `[ngStyle]="{ 'background-color': theme.background }"`
+       - line 11: `[style.opacity]="fade" on <div>`
+   - Automatic rescans. Keep each edit and apply them in order (the results are cumulative):
 
      | Edit | Expected |
      | --- | --- |
-     | Line 3: `<h3>Pending</h3>` → `<h2>Pending</h2>` | The line-3 entry disappears; a new **Heading Hierarchy Order** entry on line 7 ("skipped from <h2> to <h4>"); 2 findings; "3 checks depend…" |
-     | Line 9: `<h3>History</h3>` → `<h4>History</h4>` | A new entry on line 9 ("skipped from <h2> to <h4>", the exhaustive group); 3 findings; "3 checks depend…" (line 11 now follows h4 to h5, which is fine) |
-     | Line 8: `<h2>Active</h2>` → `<p>Active</p>`, and line 9 `<h3>` → `<h4>` | No entry on line 9 (the group is no longer exhaustive, so it is a notice: a conditional `<h2>` (`@if (archived)`)); 2 findings; "4 checks depend…" |
-     | Line 10: delete `<app-filters></app-filters>` (leave the line empty) | A new entry on line 11 ("skipped from <h3> to <h5>"); 3 findings; "3 checks depend…" |
-     | Line 13: `id="status"` → `id="state"` | The line-13 entry disappears; 1 finding |
-     | Line 13: replace with `@if (showStatus) { <span id="status"></span> }` | The line-13 entry remains (whenever the span renders, the div renders too) |
-     | Line 12: `@if (a) { <div id="status"></div> }` and line 13: `@if (b) { <span id="status"></span> }` | The line-13 entry disappears; a notice on line 13 (`id="status" on <div> (line 12), which may render with it (@if (b))`); 1 finding; "5 checks depend…" |
-     | Line 16: `[id]="sectionId"` → `id="summary"` | The line-16 notice disappears; "3 checks depend…" |
-     | Line 15: `id="approver"` → `[id]="'approver-' + approver.id"` | The line-15 repeat notice and the line-16 notice merge into one consolidated notice on line 15 (`[id]="'approver-' + approver.id" and 1 more`); "3 checks depend…" |
-     | Line 15: replace with `@for (approver of approvers; track approver.id) { @if (approver.lead) { <div id="approver"></div> } @else { <span id="approver"></span> } }` | Two notices on line 15 (each id may repeat; the span may also coexist with the div from another iteration); 2 findings; "5 checks depend…" |
+     | Line 3: `#595959` → `#aaaaaa` | A new warning on line 3 (`#aaaaaa`, 2.32:1); 4 findings; "5 checks depend…" |
+     | Line 5: `[style.color]="statusColour"` → `[style.color]="undefined"` | The line-5 notice disappears; a new warning on line 5 at the **static** `#aaaaaa` (undefined falls back); 5 findings; "4 checks depend…" |
+     | Line 5: `[style.color]="undefined"` → `[style.color]="'#000000'"` | The line-5 warning disappears (the binding overrides the static colour); 4 findings; "4 checks depend…" |
+     | Line 6: `{{ statusMessage }}` → `Status: {{ statusMessage }}` | The line-6 notice becomes a warning (`#bbbbbb`, 1.92:1); 5 findings; "3 checks depend…" |
+     | Line 10: `[style.opacity]="fade"` → `[style.width.%]="fade"` | The line-11 notice becomes a warning (`#cccccc`, 1.61:1); 6 findings; "2 checks depend…" |
+     | Line 13: `[style.color]="null"` → `[style.color]="undefined"` | A new warning on line 13 (`#aaaaaa`, 2.32:1); 7 findings; "2 checks depend…" |
+     | Insert a new line 1: `<style>p { color: #000000; }</style>` | Every contrast warning and notice disappears (stylesheet gate); 0 findings; no "checks depend" sentence. Undo the insertion: the 7 warnings and 2 notices return. |
 
+   - Optional, for coordination with Bradley (not part of the scanner verification): on the line-4 warning, ask for a Copilot fix. A valid proposal replaces only `#aaaaaa` inside the quotes. After Apply, the rescan should drop the warning and the result shows "applied", not "verified" (Section 5). Record what happens.
    - Regression checks in the same window:
+     - `outline.component.html`: 2 findings, 4 notices.
      - `reports.component.html`: 2 findings.
      - `forms.component.html`: 3 findings, plus a consolidated dynamic-id notice on line 8.
      - `naming.component.html`: 4 findings.
      - `interactions.component.html`: 4 findings.
      - `gallery.component.html`: 1 finding.
      - `workspace/src/assets/help.html`: `analyzed`.
-     - **OPS AODA: Scan Repository**: no failures; `legacy/contact.cshtml` 4 findings.
+     - **OPS AODA: Scan Repository**: no failures; `legacy/contact.cshtml` 4 findings; legacy HTML contrast results unchanged.
    - Relaunch the configuration or run `npm run manual:workspace` to restore the copy, and confirm `git status` shows no changes under `tests/fixtures`.
-   - Record the results for 4.6 (and 4.5, if performed) in Section 1 and the log entries.
-3. Before Phase 4.7 (`inline-text-contrast`): decide whether to address the `form-control-name` label-loop cost (Section 5), and raise the UI coordination items with Bradley.
+   - Record the results for 4.7 in Section 1 and the log entry.
+3. Phase 4.8 (not started; needs approval): record the 4 document-level rules as not applicable (E9), decide the outcome policy once every applicable detector is adapted (E2), address the `form-control-name` label-loop cost (deferred to 4.8), consider native `<template>` content, raise the UI coordination items with Bradley, and finalize the matrix.

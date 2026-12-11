@@ -15,7 +15,7 @@ scanner and publishes the results as diagnostics in Problems.
 | `document-language` | 3.1.1 | An explicit `html` opening tag needs a nonblank `lang`. A fragment or Razor view can inherit its language from a layout. Language-tag validity and applicability require review. |
 | `iframe-name` | 4.1.2 | An `iframe` needs a nonblank `title` or ARIA naming attribute. The check covers the frame element itself. |
 | `form-control-name` | 4.1.2 | Supported inputs, selects and textareas need a recognized naming attribute or a label with naming content. The scanner checks explicit `for`/`id` and wrapping labels. Placeholder-only fields are reported under the project's labeling policy. |
-| `inline-text-contrast` | 1.4.3 | A limited HTML-only review check for declared foreground and background colours on paragraphs. |
+| `inline-text-contrast` | 1.4.3 | A limited review check for declared foreground and background colours on paragraphs in HTML pages and Angular templates (not Razor views). |
 
 The naming checks recognize nonblank `aria-label`, `aria-labelledby`, and
 `title`. They leave ARIA reference resolution, naming quality, and the full
@@ -31,7 +31,9 @@ elements or inline-styled ancestors, and a quoted style containing exactly one
 `color` and one `background-color` declaration. Both colours must use opaque
 `#rgb` or `#rrggbb` notation. Detectable stylesheets disable the contrast check.
 A ratio below 3:1 produces a warning at the foreground colour token. Review
-the rendered colours, text size, and weight for WCAG 1.4.3.
+the rendered colours, text size, and weight for WCAG 1.4.3. Angular templates
+also resolve colours from styling bindings; see "Inline text contrast" under
+"Angular detectors".
 
 ## Razor and markup limits
 
@@ -348,7 +350,8 @@ for an element with Kleene logic (`and(false, unknown)` is `false`;
 `or(true, unknown)` is `true`; otherwise unknown propagates).
 
 - `true`: a finding with the HTML route's rule ID, message, severity,
-  remediation and occurrence ID format, at the element's start tag.
+  remediation and occurrence ID format, at the element's start tag
+  (`inline-text-contrast`: at the foreground colour token, as on HTML).
 - `false`: nothing.
 - `"unknown"`: no finding, and one coverage notice at the element's start tag
   (where the finding would have been), citing the deciding sources, for
@@ -382,6 +385,7 @@ unavailable compiler and internal errors keep their earlier outcomes.
 | `media-captions` | Supported (Phase 4.5) | Same verdict and message as HTML: a `video` with no descendant `track` whose `kind` is `captions` (trimmed, case-insensitive; static, `[attr.kind]` or `[kind]`). `audio` is not checked, as on HTML. A caption track's source, language and content are not validated. |
 | `heading-order` | Partial (Phase 4.6) | Same skip test (`level > previous + 1`) and message as HTML, against the immediately preceding rendered heading. See "Heading order". Partial because headings rendered by components, projection or outlets are not visible. |
 | `duplicate-id` | Partial (Phase 4.6) | Same message as HTML for known, trimmed, non-empty ids (static, `[id]`, `[attr.id]`, literal interpolation) on HTML elements. See "Duplicate ids". Partial because dynamic ids and loop repetition can only be reported as undecided, and the analysis is limited to one template. |
+| `inline-text-contrast` | Partial (Phase 4.7) | Same declaration subset, 3:1 threshold, message and token location as HTML for a `p` with direct text. Colours may also come from Angular styling bindings. See "Inline text contrast". Partial because component, global and directive styles are not visible, and many runtime styles can only be reported as undecided. |
 | All other rules | Not yet available | Not run on Angular templates. Ordinary HTML and CSHTML still run them. |
 
 Every rule is checked once per source element in every branch, loop and
@@ -506,6 +510,47 @@ without enumerating rendering paths:
 | No guaranteed predecessor (the heading may be first, or it is in a template fragment rendered elsewhere) | At most a notice |
 | A heading inside a loop | The first iteration is checked as above. Later iterations follow the previous iteration's last heading, which may take a different branch, so any skipping body heading adds a notice. |
 
+**Inline text contrast.** The Angular route keeps the HTML check's scope: a
+`p` with direct non-blank text and no child element, no inline-styled
+ancestor, no stylesheet in the template, and an opaque `#rgb`/`#rrggbb`
+foreground and background measuring below 3:1. It adds the colours that
+Angular styling bindings set, using Angular's precedence (verified against the
+Angular 18 runtime): `[style.color]` over a `[style]` map over the static
+`style`, with template bindings above directive host bindings.
+
+| Source | Result |
+| --- | --- |
+| Static `style` | Read as on HTML: exactly one hex `color` and one hex `background-color` and nothing else, or the paragraph is not checked |
+| `[style.color]`, `[style.background-color]`, `[style.backgroundColor]` with a string literal | The colour, located inside the quotes |
+| `[style]="{ color: '…' }"` | The colour, below `[style.color]` and above the static `style` |
+| `[ngStyle]="{ color: '…' }"` | The colour, written over the static `style`; undecided when a template binding also sets the property (the last write wins) |
+| A literal `undefined` in a template binding | The next lower source applies |
+| `null` or `''` (and `undefined` in NgStyle) | The property is removed, including a static declaration |
+| A lone `[attr.style]="null"` | The static `style` is removed |
+| A colour expression, an opaque map (`[style]="m"`, `[ngStyle]="o"`, `style="color: {{ c }}"`) or any other `[attr.style]` | Undecided |
+| A named, translucent or unit-suffixed colour, a number, or a string map | Not measured (as unsupported static declarations on HTML) |
+| A binding to another property (`opacity`, `display`, `background`, `font-size`, …) | Constant: not checked (as a static declaration). Unresolved: undecided, because it may be `null` |
+| A binding that only sets box geometry (`width`, `height`, `min-`/`max-` sizes, `margin`, `padding`) | Ignored, on the paragraph and on ancestors |
+| A styling binding on an ancestor | Constant: not checked (as an inline-styled ancestor). `null`: ignored. Unresolved: undecided |
+| Class bindings, `[ngClass]`, events and other attributes | Ignored, as static classes are on HTML |
+
+Text and stylesheets:
+
+- Static text and literal text around an interpolation (`Total {{ n }}`)
+  count. Pure interpolation (`{{ message }}`) may render blank, so it is
+  undecided. Conditional text, conditional child elements, `<ng-content>`,
+  `ng-container` outlets and `[innerHTML]`/`[textContent]` are undecided.
+- Angular removes `<style>` elements and relative `<link rel="stylesheet">`
+  elements from the template and treats them as component styles. Either
+  disables the check, as a detectable stylesheet does on HTML. So does any
+  other stylesheet link. A bound `rel` on a link is undecided.
+
+**Fixes.** A finding's range is the effective foreground token, whether it is
+in the static `style`, a `[style.color]` literal or an object literal, so the
+existing hex-only contrast fix replaces the token in place. A static colour
+that a binding may override is undecided, so no finding (and no fix) is
+offered for runtime-dependent styles.
+
 **Per-rule exclusion policy.** The HTML route skips an element for most rules
 when `hidden` or `aria-hidden="true"` is on it or an ancestor, or when it has a
 presentation role. On Angular templates each rule honours only the mechanisms
@@ -525,6 +570,7 @@ the focus order, and a presentation role is ignored on focusable elements.
 | `media-captions` | Excludes | Does not exclude | Does not exclude |
 | `heading-order` | Excludes (heading or ancestor; excluded predecessors are skipped) | Excludes | Excludes (as on HTML) |
 | `duplicate-id` | Does not exclude | Does not exclude | Does not exclude |
+| `inline-text-contrast` | Excludes | Does not exclude | Does not exclude |
 | `button-name`, `link-name`, `form-control-name` | Excludes | Excludes | Does not exclude: ignored on focusable elements (any role already makes them possibly named) |
 
 An unresolved exclusion value (for example `[hidden]="collapsed"` on an
@@ -549,6 +595,14 @@ Intentional differences from the HTML route:
   elements, which the HTML route skips. Razor `@` id skipping does not apply.
 - `heading-order` reports a notice instead of a finding when component,
   projected or outlet content sits between the two headings.
+- `inline-text-contrast` checks paragraphs with `aria-hidden="true"` or a
+  presentation role (the text is still visible), ignores bound box geometry
+  (a static `width` still leaves the paragraph unchecked, as on HTML), and
+  reports pure interpolation (`{{ message }}`) as undecided where the HTML
+  route reads it as literal text.
+- Content inside a native `<template>` element is checked on Angular templates
+  for every rule; the HTML route skips it as inert (pre-existing; to be
+  reviewed in Phase 4.8). Angular templates normally use `ng-template`.
 
 Limitations:
 
@@ -586,6 +640,13 @@ Limitations:
 - `form-control-name` evaluates every label for every control. A template with
   hundreds of controls and labels sharing ids takes noticeably longer (about
   0.3 s for 220 of each on the development machine).
+- `inline-text-contrast` reads inline styles only. Component, global and
+  directive host styles, inheritance, `!important` stylesheet rules, background
+  images, text shadows and computed styles are not evaluated, and colours
+  other than opaque hex values are not measured. Font size and weight are not
+  modelled; the 3:1 threshold is already the large-text minimum. A static
+  `style` outside the measured subset is not checked even when a binding might
+  remove the extra declaration.
 - Presence is not quality: `[alt]="null"` renders `alt="null"` and passes,
   as any static `alt` value does on the HTML route.
 - Notices are stored in the scan snapshot. The sidebar shows the `reason`,

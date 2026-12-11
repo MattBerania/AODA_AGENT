@@ -18,14 +18,24 @@ export function contrastRatio(foreground: string, background: string): number | 
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
-/** Read two simple declarations from the raw attribute, keeping token offsets. */
-export function readInlineContrast(attribute: string) {
+/** A hex token and its offset within the raw attribute. */
+export interface InlineColour {
+  readonly value: string;
+  readonly offset: number;
+}
+
+/**
+ * The supported subset of a raw `style="…"` attribute: at most one hex `color`
+ * and one hex `background-color`, and nothing else. Undefined when the
+ * attribute is unquoted or declares anything outside that subset.
+ */
+export function readInlineDeclarations(attribute: string): { foreground?: InlineColour; background?: InlineColour } | undefined {
   const style = /^(style[\t\r\n\f ]*=[\t\r\n\f ]*)(["'])([\s\S]*)\2$/i.exec(attribute);
   if (!style) return undefined;
 
   let offset = style[1]!.length + 1;
-  let foreground: { value: string; offset: number } | undefined;
-  let background: string | undefined;
+  let foreground: InlineColour | undefined;
+  let background: InlineColour | undefined;
   for (const declaration of style[3]!.split(";")) {
     const start = offset;
     offset += declaration.length + 1;
@@ -33,17 +43,24 @@ export function readInlineContrast(attribute: string) {
 
     const match = /^([\t\r\n\f ]*(color|background-color)[\t\r\n\f ]*:[\t\r\n\f ]*)(#[\da-f]+)[\t\r\n\f ]*$/i.exec(declaration);
     if (!match) return undefined;
-    const value = match[3]!;
+    const colour = { value: match[3]!, offset: start + match[1]!.length };
     if (match[2]!.toLowerCase() === "color") {
       if (foreground) return undefined;
-      foreground = { value, offset: start + match[1]!.length };
+      foreground = colour;
     } else {
       if (background) return undefined;
-      background = value;
+      background = colour;
     }
   }
+  return { ...(foreground ? { foreground } : {}), ...(background ? { background } : {}) };
+}
 
-  if (!foreground || !background) return undefined;
+/** Read two simple declarations from the raw attribute, keeping token offsets. */
+export function readInlineContrast(attribute: string) {
+  const declarations = readInlineDeclarations(attribute);
+  if (!declarations?.foreground || !declarations.background) return undefined;
+  const { foreground } = declarations;
+  const background = declarations.background.value;
   const ratio = contrastRatio(foreground.value, background);
   if (ratio !== undefined) return { foreground, background, ratio };
 }

@@ -1,0 +1,15 @@
+<section class="status">
+  <p style="color: #999999; background-color: #ffffff">Your request has been received.</p>
+  <p style="color: #595959; background-color: #ffffff">Your request is being reviewed.</p>
+  <p [style.color]="'#aaaaaa'" style="background-color: #ffffff">Bound constant colour.</p>
+  <p style="color: #aaaaaa; background-color: #ffffff" [style.color]="statusColour">Dynamic colour.</p>
+  <p style="color: #bbbbbb; background-color: #ffffff">{{ statusMessage }}</p>
+  <p style="color: #bbbbbb; background-color: #ffffff" [hidden]="collapsed">Collapsible note.</p>
+  <p style="color: #bbbbbb; background-color: #ffffff" (click)="toggle()" [class.active]="active" [style.width.px]="width">Unrelated bindings.</p>
+  <p style="color: #cccccc; background-color: #ffffff" [ngStyle]="{ 'background-color': theme.background }">Themed note.</p>
+  <div [style.opacity]="fade">
+    <p style="color: #cccccc; background-color: #ffffff">Faded note.</p>
+  </div>
+  <p style="color: #aaaaaa; background-color: #ffffff" [style.color]="null">Removed colour.</p>
+  <p style="color: #aaaaaa; background-color: #ffffff">Read more <a href="/help">here</a>.</p>
+</section>

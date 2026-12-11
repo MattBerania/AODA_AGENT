@@ -6,6 +6,7 @@ import { analyzeAngularTemplate, ANGULAR_RULE_IDS } from "./angularDetectors";
 import {
   ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector,
   duplicateIdMessage, headingOrderMessage, headingSkips,
+  contrastTooLow, inlineContrastMessage, relLoadsStylesheet,
   EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, FORM_CONTROL_NAME_MESSAGE, IFRAME_NAME_MESSAGE, iframeLacksName,
   IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable,
   isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl, isCaptionsKind, MEDIA_CAPTIONS_MESSAGE,
@@ -95,7 +96,7 @@ function hasUnsupportedRazor(source: string, nodes: Element[], isRazor: boolean,
 
 function hasStylesheet(node: Element): boolean {
   return node.tagName === "style" || (node.tagName === "link" && node.attrs.some(({ name, value }) =>
-    name === "rel" && value.toLowerCase().split(/[\t\r\n\f ]+/).includes("stylesheet")));
+    name === "rel" && relLoadsStylesheet(value)));
 }
 
 function findInlineContrast(source: string, paragraph: Element) {
@@ -109,7 +110,7 @@ function findInlineContrast(source: string, paragraph: Element) {
   }
 
   const contrast = readInlineContrast(source.slice(style.startOffset, style.endOffset));
-  if (!contrast || contrast.ratio >= 3) return;
+  if (!contrast || !contrastTooLow(contrast.ratio)) return;
 
   const startOffset = style.startOffset + contrast.foreground.offset;
   const length = contrast.foreground.value.length;
@@ -117,12 +118,10 @@ function findInlineContrast(source: string, paragraph: Element) {
   const prefixLines = source.slice(style.startOffset, startOffset).split(/\r\n|\r|\n/);
   const line = style.startLine + prefixLines.length - 1;
   const col = (prefixLines.length === 1 ? style.startCol : 1) + prefixLines.at(-1)!.length;
-  const rounded = contrast.ratio.toFixed(2);
-  const ratio = rounded === "3.00" ? String(contrast.ratio) : rounded;
   return {
     location: { startOffset, endOffset: startOffset + length, startLine: line, endLine: line,
       startCol: col, endCol: col + length },
-    message: `Declared foreground ${contrast.foreground.value} on background ${contrast.background} measures ${ratio}:1. `,
+    message: inlineContrastMessage(contrast.foreground.value, contrast.background, contrast.ratio),
   };
 }
 

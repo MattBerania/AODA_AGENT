@@ -1,7 +1,9 @@
 import type { DefaultTreeAdapterMap } from "parse5";
 import type { AccessibilityIssue, CoverageNotice } from "../types/accessibility";
-import type {
-  AngularContentOutlet, AngularElementInfo, AngularProjectionSlot, AngularTemplate, ControlFlowStep, OffsetSpan,
+import {
+  createLineMap,
+  type AngularBinding, type AngularBindingValue, type AngularContentOutlet, type AngularElementInfo, type AngularProjectionSlot,
+  type AngularTemplate, type ControlFlowStep, type OffsetSpan,
 } from "./angular";
 import {
   resolveAngularAttribute, resolveAngularExclusion, resolveAngularPresence, type AttributeResolution, type ExclusionPolicy,
@@ -16,8 +18,10 @@ import {
   MEDIA_CAPTIONS_MESSAGE, NAMING_ATTRIBUTES, tableLacksHeaders, TABLE_HEADERS_MESSAGE,
   NON_CONTENT_TAGS, not, or,
   parseTabIndex, positiveTabIndexMessage, toSourceRange, type Tri,
+  contrastTooLow, inlineContrastMessage, relLoadsStylesheet, type MarkupLocation,
 } from "./detectorCore";
-import { getRule } from "./rules";
+import { contrastRatio, readInlineDeclarations, relativeLuminance, type InlineColour } from "./inlineContrast";
+import { getRule, INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
 
 type Element = DefaultTreeAdapterMap["element"];
 type TextNode = DefaultTreeAdapterMap["textNode"];
@@ -64,7 +68,12 @@ export type AngularDecision = {
   readonly ruleId: string;
   readonly element: Element;
   readonly causes: readonly DecisionCause[];
-} & ({ readonly verdict: true; readonly message: string } | { readonly verdict: "unknown" });
+} & ({
+  readonly verdict: true;
+  readonly message: string;
+  /** Where the finding is reported when not at the start tag, such as a contrast finding's foreground token. */
+  readonly span?: OffsetSpan;
+} | { readonly verdict: "unknown" });
 
 /** A three-valued fact and, when it is unknown, the sources that make it so. */
 interface Fact {
@@ -181,6 +190,8 @@ interface RuleContext {
   readonly duplicates: () => ReadonlyMap<Element, readonly Fact[]>;
   /** heading-order verdicts per heading, computed once per template. */
   readonly headingOrder: () => ReadonlyMap<Element, HeadingVerdict>;
+  /** Whether the template loads a stylesheet, which disables inline-text-contrast as on the HTML route. */
+  readonly stylesheet: () => Fact;
 }
 
 const spanOf = ({ startOffset, endOffset }: { startOffset: number; endOffset: number }): OffsetSpan =>
@@ -868,6 +879,285 @@ function videoHasCaptions(video: Element, details: AngularElementInfo, context: 
   return combine(or, [...tracks, ...inserted]);
 }
 
+/** What one styling source sets a CSS property to. */
+type StyleValue =
+  /** `undefined` in a template binding: Angular consults the next lower-precedence source. */
+  | { readonly state: "delegate" }
+  /** `null` or `''`: the property is removed, including a static declaration. */
+  | { readonly state: "removed" }
+  /** An opaque hex colour, with the source span of its token. */
+  | { readonly state: "hex"; readonly value: string; readonly span: OffsetSpan }
+  /** Any other value: outside the declarations the HTML check measures. */
+  | { readonly state: "unsupported" }
+  | { readonly state: "unknown"; readonly causes: readonly DecisionCause[] };
+
+/** Bound properties that only size or space the box. They cannot change colours, opacity or visibility. */
+const GEOMETRY_PROPERTIES = new Set([
+  "width", "height", "min-width", "min-height", "max-width", "max-height",
+  "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+  "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+]);
+const COLOUR_PROPERTIES = new Set(["color", "background-color"]);
+
+/**
+ * The CSS property a binding name sets. Angular writes dash-case names with
+ * `setProperty` (case-insensitive) and other names as `element.style[name]`,
+ * so `backgroundColor` is `background-color` and `Color` sets nothing known.
+ */
+function cssProperty(name: string): string {
+  if (name.includes("-")) return name.toLowerCase();
+  return /^[a-z][a-zA-Z]*$/.test(name) ? name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`) : name;
+}
+
+const unknownStyle = (causes: readonly DecisionCause[]): StyleValue => ({ state: "unknown", causes });
+const styleCause = (element: Element, binding: AngularBinding): DecisionCause => ({
+  element, attribute: binding.kind === "style" ? `style.${binding.name}` : binding.name, span: binding.span,
+  reason: binding.value.kind === "empty" ? "empty-expression" : "expression",
+});
+
+/**
+ * What a bound value sets a property to (Angular `ɵɵstyleProp`/`ɵɵstyleMap`:
+ * only `undefined` delegates; NgStyle removes for both `null` and `undefined`).
+ * A string literal is located inside its quotes (`span` covers the literal
+ * expression) so a finding can point at the hex token, as on the HTML route.
+ */
+function boundStyleValue(
+  value: AngularBindingValue, unit: string | null, span: OffsetSpan | undefined, cause: () => DecisionCause,
+  source: string, undefinedDelegates: boolean,
+): StyleValue {
+  if (value.kind !== "literal") return unknownStyle([cause()]);
+  const literal = value.value;
+  if (literal === undefined && undefinedDelegates) return { state: "delegate" };
+  if (literal === null || literal === undefined || literal === "") return { state: "removed" };
+  if (typeof literal !== "string" || unit !== null || !span) return { state: "unsupported" };
+  const hex = /^[\t\r\n\f ]*(#[\da-f]+)[\t\r\n\f ]*$/i.exec(literal)?.[1];
+  if (hex === undefined || relativeLuminance(hex) === undefined) return { state: "unsupported" };
+  // A literal written with escapes cannot be located exactly, so it is not measured.
+  const raw = source.slice(span.start, span.end);
+  const opening = /^\s*(['"])/.exec(raw);
+  if (!opening || raw.trimEnd() !== `${opening[0]}${literal}${opening[1]}`) return { state: "unsupported" };
+  const start = span.start + opening[0].length + literal.indexOf(hex);
+  return { state: "hex", value: hex, span: { start, end: start + hex.length } };
+}
+
+/** `[style]` and `style="… {{ }} …"` are style maps; `[ngStyle]` is the NgStyle directive's map. */
+const isStyleMap = ({ kind, name }: AngularBinding) => kind === "property" && name === "style";
+const isNgStyle = ({ kind, name }: AngularBinding) => kind === "property" && name === "ngStyle";
+const isStyleAttribute = ({ kind, name }: AngularBinding) => kind === "attribute" && name.toLowerCase() === "style";
+/** An NgStyle key may carry a unit: `'width.px'`. */
+const ngStyleKey = (key: string): [string, string | null] => {
+  const [name, unit] = key.split(".");
+  return [cssProperty(name!.trim()), unit ?? null];
+};
+const removes = (value: AngularBindingValue) =>
+  value.kind === "literal" && (value.value === null || value.value === undefined || value.value === "");
+
+/**
+ * Whether a binding gives its element an inline declaration that may affect
+ * contrast: anything but colours (handled separately) and box geometry.
+ * Undefined for bindings that are not styling.
+ */
+function addsDeclaration(element: Element, binding: AngularBinding, colours: boolean): Fact | undefined {
+  const relevant = (property: string) => !GEOMETRY_PROPERTIES.has(property) && (colours || !COLOUR_PROPERTIES.has(property));
+  const sets = (value: AngularBindingValue) => value.kind === "literal"
+    ? fact(!removes(value))
+    : fact("unknown", [styleCause(element, binding)]);
+  if (binding.kind === "style") return relevant(cssProperty(binding.name)) ? sets(binding.value) : undefined;
+  if (!isStyleMap(binding) && !isNgStyle(binding) && !isStyleAttribute(binding)) return undefined;
+  if (binding.entries && !isStyleAttribute(binding)) {
+    const key = isNgStyle(binding) ? (name: string) => ngStyleKey(name)[0] : cssProperty;
+    return combine(or, binding.entries.filter((entry) => relevant(key(entry.key))).map((entry) => sets(entry.value)));
+  }
+  return sets(binding.value);
+}
+
+/**
+ * HTML parity: an inline-styled ancestor may change visibility or compositing,
+ * so the paragraph is not checked. A static `style` decides; a styling binding
+ * counts when it sets anything but box geometry, and is unknown when unresolved.
+ */
+function ancestorStyled(paragraph: Element, context: RuleContext): Fact {
+  const facts: Fact[] = [];
+  for (let parent = paragraph.parentNode; parent && "tagName" in parent; parent = parent.parentNode) {
+    if (parent.attrs.some(({ name }) => name === "style")) return fact(true);
+    for (const binding of info(parent, context.template).bindings) {
+      const declares = addsDeclaration(parent, binding, true);
+      if (declares) facts.push(declares);
+    }
+  }
+  return combine(or, facts);
+}
+
+/**
+ * HTML parity: the paragraph has direct non-blank text and no child element.
+ * Conditional children and text, projected or outlet content and bindings that
+ * replace the content leave applicability undecided.
+ */
+function paragraphHasOnlyText(paragraph: Element, details: AngularElementInfo, context: RuleContext): Fact {
+  const replacing = details.bindings.filter(({ kind, name }) => kind === "property" && CONTENT_PROPERTIES.has(name));
+  if (replacing.length > 0) {
+    return fact("unknown", replacing.map((binding) => ({ ...styleCause(paragraph, binding), attribute: binding.name })));
+  }
+  const depth = details.controlFlow.length;
+  // Content this template cannot see may supply text, child elements or both.
+  const inserted = insertedContent(paragraph, context);
+  const elements: Fact[] = [...inserted];
+  const texts: Fact[] = [...inserted];
+  for (const child of paragraph.childNodes) {
+    if ("tagName" in child) {
+      elements.push(rendered(info(child, context.template).controlFlow.slice(depth), fact(true), paragraph, "a conditional child element"));
+    } else if ("value" in child) {
+      const steps = context.template.textInfo.get(child)?.controlFlow.slice(depth) ?? [];
+      texts.push(rendered(steps, textMayName(child, paragraph, context.template), paragraph, "conditional text"));
+    }
+  }
+  return combine(and, [negate(combine(or, elements)), combine(or, texts)]);
+}
+
+interface ContrastVerdict {
+  readonly fact: Fact;
+  /** The measured pair behind a definite finding. */
+  readonly measured?: { readonly foreground: Extract<StyleValue, { state: "hex" }>; readonly background: string; readonly ratio: number };
+}
+
+/**
+ * The paragraph's own colours under Angular's styling precedence
+ * (`[style.prop]` over a `[style]` map over the static `style`; only
+ * `undefined` falls through) and whether it declares anything else.
+ * NgStyle writes outside that order, so a property it shares with a template
+ * binding is undecided. Undefined when the static `style` is outside the
+ * measured subset, as on the HTML route.
+ */
+function ownStyles(paragraph: Element, details: AngularElementInfo, source: string):
+  { readonly foreground: StyleValue; readonly background: StyleValue; readonly others: Fact } | undefined {
+  const { bindings } = details;
+  const props = bindings.filter(({ kind }) => kind === "style");
+  const maps = bindings.filter(isStyleMap);
+  const ngStyles = bindings.filter(isNgStyle);
+  const attributeStyles = bindings.filter(isStyleAttribute);
+  const cause = (binding: AngularBinding) => () => styleCause(paragraph, binding);
+  const allCauses = (list: readonly AngularBinding[]) => list.map((binding) => styleCause(paragraph, binding));
+
+  let statics: ReturnType<typeof readInlineDeclarations> = {};
+  if (attributeStyles.length > 0) {
+    // `[attr.style]` replaces the whole attribute. Only a lone removal is modelled.
+    const [only] = attributeStyles;
+    if (attributeStyles.length > 1 || !removes(only!.value) || props.length + maps.length + ngStyles.length > 0) {
+      const causes = allCauses(attributeStyles);
+      return { foreground: unknownStyle(causes), background: unknownStyle(causes), others: fact("unknown", causes) };
+    }
+  } else {
+    const style = details.attributes.filter(({ name }) => name.toLowerCase() === "style");
+    // Duplicate static style attributes are outside the measured subset.
+    if (style.length > 1) return undefined;
+    if (style.length === 1) {
+      statics = readInlineDeclarations(source.slice(style[0]!.span.start, style[0]!.span.end));
+      if (!statics) return undefined;
+    }
+  }
+  const staticColour = (colour: InlineColour | undefined): StyleValue => {
+    if (!colour) return { state: "removed" };
+    if (relativeLuminance(colour.value) === undefined) return { state: "unsupported" };
+    const start = details.attributes.find(({ name }) => name.toLowerCase() === "style")!.span.start + colour.offset;
+    return { state: "hex", value: colour.value, span: { start, end: start + colour.value.length } };
+  };
+
+  const resolve = (property: string, staticValue: InlineColour | undefined): StyleValue => {
+    const own = props.filter(({ name }) => cssProperty(name) === property);
+    const levels: (() => StyleValue)[] = [
+      () => {
+        if (own.length === 0) return { state: "delegate" };
+        if (own.length > 1) return unknownStyle(allCauses(own).map((item) => ({ ...item, reason: "conflict" as const })));
+        const [binding] = own;
+        return boundStyleValue(binding!.value, binding!.unit, binding!.valueSpan, cause(binding!), source, true);
+      },
+      () => {
+        if (maps.length === 0) return { state: "delegate" };
+        if (maps.length > 1) return unknownStyle(allCauses(maps));
+        const [map] = maps;
+        if (map!.value.kind === "literal") return removes(map!.value) ? { state: "delegate" } : { state: "unsupported" };
+        if (!map!.entries) return unknownStyle([styleCause(paragraph, map!)]);
+        const entries = map!.entries.filter(({ key }) => cssProperty(key) === property);
+        if (entries.length === 0) return { state: "delegate" };
+        if (entries.length > 1) return unknownStyle([styleCause(paragraph, map!)]);
+        return boundStyleValue(entries[0]!.value, null, entries[0]!.span, cause(map!), source, true);
+      },
+      () => staticValue ? staticColour(staticValue) : { state: "delegate" },
+    ];
+    let template: StyleValue = { state: "removed" };
+    for (const level of levels) {
+      const value = level();
+      if (value.state !== "delegate") {
+        template = value;
+        break;
+      }
+    }
+    if (ngStyles.length === 0) return template;
+    const [ngStyle] = ngStyles;
+    if (ngStyles.length === 1 && ngStyle!.value.kind === "literal" &&
+      (ngStyle!.value.value === null || ngStyle!.value.value === undefined)) return template;
+    if (ngStyles.length > 1 || !ngStyle!.entries) return unknownStyle(allCauses(ngStyles));
+    const entries = ngStyle!.entries.filter(({ key }) => ngStyleKey(key)[0] === property);
+    if (entries.length === 0) return template;
+    if (entries.length > 1) return unknownStyle([styleCause(paragraph, ngStyle!)]);
+    // NgStyle writes the property directly; with a template binding for it too, the last write wins.
+    const competing = [...own, ...maps.filter((map) => !removes(map.value) &&
+      (!map.entries || map.entries.some(({ key }) => cssProperty(key) === property)))];
+    if (competing.length > 0) {
+      return unknownStyle([styleCause(paragraph, ngStyle!), ...allCauses(competing)].map((item) => ({ ...item, reason: "conflict" as const })));
+    }
+    const [entry] = entries;
+    return boundStyleValue(entry!.value, ngStyleKey(entry!.key)[1], entry!.span, cause(ngStyle!), source, false);
+  };
+
+  const others = combine(or, bindings.flatMap((binding) => addsDeclaration(paragraph, binding, false) ?? []));
+  return {
+    foreground: resolve("color", statics.foreground),
+    background: resolve("background-color", statics.background),
+    others,
+  };
+}
+
+const contrastVerdicts = new WeakMap<Element, ContrastVerdict>();
+
+/**
+ * inline-text-contrast, HTML `findInlineContrast`: a paragraph with only
+ * direct text, no inline-styled ancestor and no stylesheet in the template,
+ * whose declared colours are both opaque hex values measuring below 3:1.
+ * Colours may come from the static `style` or from Angular styling bindings.
+ */
+function contrastVerdict(paragraph: Element, details: AngularElementInfo, context: RuleContext): ContrastVerdict {
+  let verdict = contrastVerdicts.get(paragraph);
+  if (verdict) return verdict;
+  const styles = ownStyles(paragraph, details, context.template.source);
+  if (!styles) {
+    verdict = { fact: fact(false) };
+  } else {
+    const { foreground, background } = styles;
+    let measured: ContrastVerdict["measured"];
+    let low: Fact;
+    if ([foreground, background].some(({ state }) => state === "removed" || state === "unsupported")) {
+      low = fact(false);
+    } else if (foreground.state === "hex" && background.state === "hex") {
+      const ratio = contrastRatio(foreground.value, background.value)!;
+      low = fact(contrastTooLow(ratio));
+      if (low.value === true) measured = { foreground, background: background.value, ratio };
+    } else {
+      low = fact("unknown", [foreground, background].flatMap((value) => value.state === "unknown" ? value.causes : []));
+    }
+    const result = low.value === false ? low : combine(and, [
+      negate(context.stylesheet()),
+      paragraphHasOnlyText(paragraph, details, context),
+      negate(ancestorStyled(paragraph, context)),
+      negate(styles.others),
+      low,
+    ]);
+    verdict = result.value === true ? { fact: result, measured: measured! } : { fact: result };
+  }
+  contrastVerdicts.set(paragraph, verdict);
+  return verdict;
+}
+
 interface AngularRule {
   readonly id: string;
   /**
@@ -883,6 +1173,8 @@ interface AngularRule {
   readonly violates: (element: Element, details: AngularElementInfo, context: RuleContext) => Fact;
   /** The HTML route's finding message; called only for a definite violation. */
   readonly message: (element: Element, details: AngularElementInfo, context: RuleContext) => string;
+  /** Where a definite violation is reported, when the HTML route does not use the start tag. */
+  readonly location?: (element: Element, details: AngularElementInfo, context: RuleContext) => OffsetSpan;
 }
 
 const ALL = { hidden: true, ariaHidden: true, presentationRole: true } as const;
@@ -951,6 +1243,19 @@ const RULES: readonly AngularRule[] = [
     applies: (element) => element.tagName === "video",
     violates: (video, details, context) => negate(videoHasCaptions(video, details, context)),
     message: () => MEDIA_CAPTIONS_MESSAGE,
+  },
+  {
+    id: INLINE_TEXT_CONTRAST_RULE_ID,
+    // Low contrast affects everyone who sees the text, whether or not it is exposed to assistive technology or has a role.
+    exclusion: HIDDEN_ONLY,
+    applies: (element) => element.tagName === "p",
+    violates: (paragraph, details, context) => contrastVerdict(paragraph, details, context).fact,
+    message: (paragraph, details, context) => {
+      const { measured } = contrastVerdict(paragraph, details, context);
+      if (!measured) throw new Error("An inline contrast finding requires a measured pair.");
+      return inlineContrastMessage(measured.foreground.value, measured.background, measured.ratio);
+    },
+    location: (paragraph, details, context) => contrastVerdict(paragraph, details, context).measured!.foreground.span,
   },
   {
     id: "image-text-alternative",
@@ -1052,6 +1357,9 @@ export function evaluateAngularTemplate(template: AngularTemplate): AngularDecis
     ids: lazy(() => buildIdIndex(template)),
     duplicates: lazy(() => analyzeDuplicates(context)),
     headingOrder: lazy(() => analyzeHeadingOrder(context)),
+    stylesheet: lazy(() => combine(or, [fact(template.stylesheets), ...template.elements
+      .filter((element) => element.namespaceURI === HTML && element.tagName === "link")
+      .map((link) => valueIs(link, info(link, template), "rel", relLoadsStylesheet))])),
   };
   const decisions: AngularDecision[] = [];
   for (const element of template.elements) {
@@ -1064,7 +1372,10 @@ export function evaluateAngularTemplate(template: AngularTemplate): AngularDecis
       const { value, causes } = combine(and, [negate(excluded(element, template, rule.exclusion)), violation]);
       if (value === false) continue;
       decisions.push(value === true
-        ? { ruleId: rule.id, element, verdict: true, causes, message: rule.message(element, details, context) }
+        ? {
+          ruleId: rule.id, element, verdict: true, causes, message: rule.message(element, details, context),
+          ...(rule.location ? { span: rule.location(element, details, context) } : {}),
+        }
         : { ruleId: rule.id, element, verdict: value, causes });
     }
   }
@@ -1086,10 +1397,19 @@ export function analyzeAngularTemplate(source: string, fileUri: string, template
   const decisions = evaluateAngularTemplate(template);
   const collector = createIssueCollector(fileUri);
   const notices: CoverageNotice[] = [];
+  const position = createLineMap(source);
+  const locate = ({ start, end }: OffsetSpan): MarkupLocation => {
+    const from = position(start);
+    const to = position(end);
+    return {
+      startOffset: start, endOffset: end,
+      startLine: from.line + 1, startCol: from.character + 1, endLine: to.line + 1, endCol: to.character + 1,
+    };
+  };
   for (const decision of decisions) {
     const startTag = decision.element.sourceCodeLocation!.startTag!;
     if (decision.verdict === true) {
-      collector.add(decision.ruleId, startTag, decision.message);
+      collector.add(decision.ruleId, decision.span ? locate(decision.span) : startTag, decision.message);
       continue;
     }
     const rule = getRule(decision.ruleId);

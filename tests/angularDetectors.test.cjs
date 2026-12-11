@@ -6,7 +6,7 @@ const { getRule } = require('../dist/accessibility/rules.js');
 const fileUri = 'file:///repo/workspace/src/app/demo.component.html';
 const template = { kind: 'angular', evidence: 'templateUrl', source: '/repo/workspace/src/app/demo.component.ts' };
 const CHECKS = 'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, ' +
-  'image-text-alternative, ' +
+  'inline-text-contrast, image-text-alternative, ' +
   'button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id';
 const ADAPTED = CHECKS.split(', ');
 const COVERAGE = `Angular templates are currently checked for ${CHECKS} only. Other checks are not yet available for Angular templates.`;
@@ -215,9 +215,9 @@ test('Angular outcomes stay partial while detectors are adapted; unadapted rules
   assert.equal(scan('<img [attr.alt]="a">').reason, `${prefix} 1 check depends on runtime values and was not decided.`);
   assert.equal(scan('<img [attr.alt]="a"><img [hidden]="h">').reason, `${prefix} 2 checks depend on runtime values and were not decided.`);
 
-  // Rules not yet adapted run on the HTML route only.
-  const unadapted = '<p style="color: #777; background-color: #888">x</p>';
-  assert.deepEqual(scanHtml(unadapted).issues.map(({ ruleId }) => ruleId), ['inline-text-contrast']);
+  // Rules not yet adapted (the document-level rules) run on the HTML route only.
+  const unadapted = '<meta name="viewport" content="user-scalable=no">';
+  assert.deepEqual(scanHtml(unadapted).issues.map(({ ruleId }) => ruleId), ['meta-viewport-zoom']);
   assert.deepEqual(scan(unadapted).issues, []);
 
   // Findings use the same rule metadata and message as the HTML route.
@@ -1486,4 +1486,252 @@ test('large templates with nested control flow give stable results (stress test,
   const duplicateNotices = outcome.notices.filter((notice) => notice.message.startsWith('Duplicate Element ID'));
   // 220 row ids and 220 field ids may repeat, plus one consolidated notice for the dynamic ids.
   assert.equal(duplicateNotices.length, 441);
+});
+
+/** inline-text-contrast findings as [offset, token, ratio] and notices as [start tag, cause]. */
+function contrast(source) {
+  const outcome = scan(source);
+  assert.equal(outcome.status, 'partial', source);
+  const prefix = 'Inline Text Contrast Review not checked: depends on ';
+  const cause = (message) => {
+    const rest = message.slice(prefix.length, -1);
+    return rest.startsWith('the runtime value of ') ? rest.slice('the runtime value of '.length) : rest;
+  };
+  return {
+    findings: outcome.issues.filter((issue) => issue.ruleId === 'inline-text-contrast').map((issue) => [
+      offset(source, issue.range.startLine, issue.range.startCharacter), text(source, issue.range), /measures ([\d.]+):1/.exec(issue.message)[1],
+    ]),
+    notices: outcome.notices.slice(1).filter((notice) => notice.message.startsWith(prefix)).map((notice) => [text(source, notice.range), cause(notice.message)]),
+  };
+}
+const LOW = 'color:#aaa; background-color:#fff';
+/** Rows are [source, token, ratio]; the token occurs once in the source. */
+function contrastFindings(rows) {
+  for (const [source, token, ratio] of rows) {
+    assert.deepEqual(contrast(source), { findings: [[source.indexOf(token), token, ratio]], notices: [] }, source);
+  }
+}
+const contrastClean = (sources) => {
+  for (const source of sources) assert.deepEqual(contrast(source), { findings: [], notices: [] }, source);
+};
+/** Rows are [source, cause]; the notice is at the paragraph's start tag. */
+function contrastNotices(rows) {
+  for (const [source, cause] of rows) {
+    assert.deepEqual(contrast(source), { findings: [], notices: [[startTagOf(source, 'p'), cause]] }, source);
+  }
+}
+
+test('inline-text-contrast: static and bound colours follow Angular styling precedence', () => {
+  contrastFindings([
+    [`<p style="${LOW}">Text</p>`, '#aaa', '2.32'],
+    // [style.prop] overrides the static declaration; camelCase and padded literals are located exactly.
+    ['<p style="color:#000; background-color:#fff" [style.color]="\'#bbb\'">Text</p>', '#bbb', '1.92'],
+    ['<p [style.color]=" \'#bbb\' " [style.backgroundColor]="\'#fff\'">Text</p>', '#bbb', '1.92'],
+    ['<p [style.color]="\'#AAA\'" [style.background-color]="\'#ffffff\'">Text</p>', '#AAA', '2.32'],
+    // undefined delegates to the next source: the map, then the static style.
+    [`<p style="${LOW}" [style.color]="undefined">Text</p>`, '#aaa', '2.32'],
+    ['<p style="color:#000; background-color:#fff" [style]="{ color: \'#bbb\' }">Text</p>', '#bbb', '1.92'],
+    ['<p style="color:#000; background-color:#fff" [style]="{ color: \'#bbb\' }" [style.color]="undefined">Text</p>', '#bbb', '1.92'],
+    ['<p [style]="{ color: \'#bbb\', \'background-color\': \'#fff\' }">Text</p>', '#bbb', '1.92'],
+    // NgStyle writes over the static style.
+    ['<p style="color:#000; background-color:#fff" [ngStyle]="{ \'color\': \'#bbb\', \'width.px\': w }">Text</p>', '#bbb', '1.92'],
+    ['<p style="background-color:#fff" [style]="null" [ngStyle]="{ color: \'#bbb\' }">Text</p>', '#bbb', '1.92'],
+  ]);
+  contrastClean([
+    `<p style="color:#767676; background-color:#fff">Text</p>`,
+    `<p style="${LOW}" [style.color]="'#000'">Text</p>`,
+    `<p style="${LOW}" [style]="{ color: '#000' }">Text</p>`,
+    // null and '' remove the property, including the static declaration; NgStyle also removes on undefined.
+    `<p style="${LOW}" [style.color]="null">Text</p>`,
+    `<p style="${LOW}" [style.color]="''">Text</p>`,
+    `<p style="${LOW}" [style]="{ color: null }">Text</p>`,
+    `<p style="${LOW}" [ngStyle]="{ color: undefined }">Text</p>`,
+    `<p style="${LOW}" [attr.style]="null">Text</p>`,
+    // Values outside the measured subset: named, translucent and unit-suffixed colours, numbers, strings and constant declarations.
+    '<p [style.color]="\'red\'" style="background-color:#fff">Text</p>',
+    '<p [style.color]="\'#aaa8\'" style="background-color:#fff">Text</p>',
+    '<p [style.color]="0" style="background-color:#fff">Text</p>',
+    `<p style="${LOW}" [style.opacity]="0.5">Text</p>`,
+    `<p style="${LOW}" [style]="'width: 1px'">Text</p>`,
+    `<p style="color: {{ '#aaa' }}; background-color:#fff">Text</p>`,
+    // A static declaration outside the subset is not checked, whatever the bindings (HTML parity).
+    `<p style="${LOW}; opacity:.5" [style.opacity]="o">Text</p>`,
+    // An unresolved colour does not matter when the other colour is missing.
+    '<p [style.color]="c">Text</p>',
+    '<p [style.background-color]="bg" style="color:#fff; background-color:#fff; color:#000">Text</p>',
+  ]);
+  contrastNotices([
+    [`<p style="${LOW}" [style.color]="c">Text</p>`, '[style.color]="c"'],
+    [`<p style="${LOW}" [style.background-color]="bg">Text</p>`, '[style.background-color]="bg"'],
+    [`<p style="${LOW}" [style.color]="">Text</p>`, '[style.color]=""'],
+    [`<p style="${LOW}" [style.background]="bg">Text</p>`, '[style.background]="bg"'],
+    [`<p style="${LOW}" [style.opacity]="o">Text</p>`, '[style.opacity]="o"'],
+    [`<p style="${LOW}" [style.display]="d">Text</p>`, '[style.display]="d"'],
+    [`<p style="${LOW}" [style]="m">Text</p>`, '[style]="m"'],
+    ['<p style="color: {{ c }}; background-color:#fff">Text</p>', 'style="color: {{ c }}; background-color:#fff"'],
+    [`<p style="${LOW}" [ngStyle]="o">Text</p>`, '[ngStyle]="o"'],
+    [`<p style="${LOW}" [ngStyle]="{ color: c }">Text</p>`, '[ngStyle]="{ color: c }"'],
+    // NgStyle and a template binding writing the same property: the last write wins at runtime.
+    ['<p [ngStyle]="{ color: \'#bbb\' }" [style.color]="\'#bbb\'" style="background-color:#fff">Text</p>',
+      '[ngStyle]="{ color: \'#bbb\' }" and 1 more'],
+    [`<p style="${LOW}" [attr.style]="s">Text</p>`, '[attr.style]="s"'],
+  ]);
+});
+
+test('inline-text-contrast: unrelated bindings, events and geometry never suppress a finding', () => {
+  contrastFindings([
+    `<p style="${LOW}" (click)="go()" [class.on]="on" [ngClass]="classes" [attr.title]="t" [id]="i" #ref>Text</p>`,
+    `<p style="${LOW}" [style.width.px]="w" [style.maxWidth]="m" [style]="{ 'margin-top': m }">Text</p>`,
+    `<p style="${LOW}" [ngStyle]="{ 'width.px': w, 'padding.em': p }">Text</p>`,
+    `<div [style.width.%]="w" [class.wide]="wide" (click)="go()"><p style="${LOW}">Text</p></div>`,
+    `<div [style.opacity]="null" [ngStyle]="null"><p style="${LOW}">Text</p></div>`,
+    `<p style="${LOW}">Text</p><p [style.color]="c">Other</p>`,
+  ].map((source) => [source, '#aaa', '2.32']));
+});
+
+test('inline-text-contrast: text applicability follows the HTML check; dynamic and conditional content is undecided', () => {
+  contrastFindings([
+    `<p style="${LOW}">Total {{ n }}</p>`,
+    `<p style="${LOW}">{{ 'Ready' }}</p>`,
+    `<p style="${LOW}">Text @if (x) { more }</p>`,
+    `@for (x of xs; track x) { <p style="${LOW}">Text</p> }`,
+  ].map((source) => [source, '#aaa', '2.32']));
+  contrastClean([
+    `<p style="${LOW}"></p>`,
+    `<p style="${LOW}"> </p>`,
+    `<p style="${LOW}">{{ '' }}</p>`,
+    `<p style="${LOW}">Text <b>bold</b></p>`,
+    `<p style="${LOW}">Text <app-badge></app-badge></p>`,
+    `<p style="${LOW}"><ng-container>Text <b>bold</b></ng-container></p>`,
+  ]);
+  contrastNotices([
+    [`<p style="${LOW}">{{ msg }}</p>`, '{{ msg }}'],
+    [`<p style="${LOW}">@if (x) { Shown }</p>`, 'conditional text (@if (x))'],
+    [`<p style="${LOW}"><ng-container *ngIf="x">Shown</ng-container></p>`, 'conditional text (*ngIf="x")'],
+    [`<p style="${LOW}">Text @if (x) {<b>!</b>}</p>`, 'a conditional child element (@if (x))'],
+    [`<p style="${LOW}"><ng-content></ng-content></p>`, 'content projected into <ng-content>'],
+    [`<p style="${LOW}">Text <ng-container *ngTemplateOutlet="tpl"></ng-container></p>`, 'content rendered into <ng-container> by a directive'],
+    [`<p style="${LOW}" [innerHTML]="html"></p>`, '[innerHTML]="html"'],
+  ]);
+});
+
+test('inline-text-contrast: ancestor styling, visibility exclusions and stylesheets', () => {
+  contrastFindings([
+    // aria-hidden and presentation roles do not exclude contrast on the Angular route (approved policy).
+    `<p style="${LOW}" aria-hidden="true">Text</p>`,
+    `<p style="${LOW}" role="presentation">Text</p>`,
+    `<p style="${LOW}" [attr.aria-hidden]="a">Text</p>`,
+    `<p style="${LOW}" [hidden]="false">Text</p>`,
+    `<link rel="icon" href="favicon.ico"><p style="${LOW}">Text</p>`,
+  ].map((source) => [source, '#aaa', '2.32']));
+  contrastClean([
+    `<div style="width:1px"><p style="${LOW}">Text</p></div>`,
+    `<div [style.opacity]="0.5"><p style="${LOW}">Text</p></div>`,
+    `<div [style]="'color: red'"><p style="${LOW}">Text</p></div>`,
+    `<p style="${LOW}" hidden>Text</p>`,
+    `<div hidden><p style="${LOW}">Text</p></div>`,
+    `<p style="${LOW}" [hidden]="true">Text</p>`,
+    `<style>p { color: black }</style><p style="${LOW}">Text</p>`,
+    `@if (print) { <style>p { color: black }</style> }<p style="${LOW}">Text</p>`,
+    `<link rel="stylesheet" href="site.css"><p style="${LOW}">Text</p>`,
+    `<link rel="alternate StyleSheet" href="https://example.com/site.css"><p style="${LOW}">Text</p>`,
+  ]);
+  contrastNotices([
+    [`<div [style.opacity]="fade"><p style="${LOW}">Text</p></div>`, '[style.opacity]="fade" on <div>'],
+    [`<div [style]="m"><p style="${LOW}">Text</p></div>`, '[style]="m" on <div>'],
+    [`<div [ngStyle]="{ color: c }"><p style="${LOW}">Text</p></div>`, '[ngStyle]="{ color: c }" on <div>'],
+    [`<p style="${LOW}" [hidden]="h">Text</p>`, '[hidden]="h"'],
+    [`<div [attr.hidden]="h"><p style="${LOW}">Text</p></div>`, '[attr.hidden]="h" on <div>'],
+    [`<link [rel]="r" href="site.css"><p style="${LOW}">Text</p>`, '[rel]="r" on <link>'],
+  ]);
+});
+
+test('inline-text-contrast is checked once in every branch, loop and fragment, with exact token ranges', () => {
+  const blocks = [
+    ['@if (a) {', '} @else {', '}'],
+    ['@for (x of xs; track x) {', '} @empty {', '}'],
+    ['<ng-template #tpl>', '', '</ng-template>'],
+    ['<ng-container *ngIf="x">', '', '</ng-container>'],
+  ];
+  const body = `<p style="${LOW}">Text</p>`;
+  const source = blocks.map(([open, middle, close]) => `${open} ${body} ${middle}${middle ? ' ' + body + ' ' : ''}${close}`).join('\n');
+  assert.equal(scan(source).issues.filter(({ ruleId }) => ruleId === 'inline-text-contrast').length, 6);
+
+  const multiline = '<p>😀</p>\r\n<p title="😀"\r\n  [style.color]="\'#bbb\'"\r\n  style="background-color:#fff">Bound.</p>\r\n<p style="background-color:#fff;\r\n  color: #aaa" [style.opacity]="o">Notice.</p>';
+  const outcome = scan(multiline);
+  assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]),
+    [['inline-text-contrast', { startLine: 2, startCharacter: 18, endLine: 2, endCharacter: 22 }]]);
+  assert.equal(text(multiline, outcome.issues[0].range), '#bbb');
+  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 4, startCharacter: 0, endLine: 5, endCharacter: 35 }]);
+  assert.equal(text(multiline, outcome.notices[1].range), '<p style="background-color:#fff;\r\n  color: #aaa" [style.opacity]="o">');
+});
+
+test('inline-text-contrast findings keep the token contract used by contrast fixes', () => {
+  // Replacing the reported token with a passing colour removes the finding, for static and bound sources alike.
+  for (const source of [
+    `<p style="${LOW}">Text</p>`,
+    '<p [style.color]="\'#aaa\'" style="background-color:#fff">Text</p>',
+    '<p [style]="{ color: \'#aaa\', \'background-color\': \'#fff\' }">Text</p>',
+    '<p style="background-color:#fff" [ngStyle]="{ color: \'#aaa\' }">Text</p>',
+  ]) {
+    const [issue] = scan(source).issues;
+    assert.equal(issue.ruleId, 'inline-text-contrast', source);
+    assert.match(text(source, issue.range), /^#[\da-f]{3}$/i, source);
+    assert.equal(issue.severity, 'warning');
+    assert.deepEqual(issue.wcagCriteria, ['1.4.3']);
+    assert.match(issue.message, /^Declared foreground #aaa on background #fff measures 2\.32:1\. Check the rendered colours/);
+    const start = offset(source, issue.range.startLine, issue.range.startCharacter);
+    const end = offset(source, issue.range.endLine, issue.range.endCharacter);
+    const fixed = source.slice(0, start) + '#595959' + source.slice(end);
+    assert.deepEqual(scan(fixed).issues, [], fixed);
+  }
+});
+
+test('static markup gives the same inline-text-contrast findings on both routes, except documented differences', () => {
+  const relevant = (outcome) => outcome.issues.filter((issue) => issue.ruleId === 'inline-text-contrast');
+  const paragraph = (style, body = 'Your request has been received.') => `<p style="${style}">${body}</p>`;
+  const corpus = [
+    "<P STYLE = ' BACKGROUND-COLOR : #ffffff ; \t CoLoR : #AAA ; '> Notice </P>",
+    paragraph('color:#959595; background-color:#fff'),
+    paragraph('color:#949494; background-color:#fff'),
+    paragraph('color:#767676; background-color:#fff'),
+    ...[
+      'color:#aaa', 'background-color:#fff', 'color:#aaa; COLOR:#bbb; background-color:#fff',
+      'color:#aaa; background-color:#fff; background-color:#111', 'color:var(--text); background-color:#fff',
+      'color:black; background-color:#fff', 'color:#aaa8; background-color:#fff', 'color:#aaa; background:#fff',
+      'color:#aaa!important; background-color:#fff', 'color:#aaa; background-color:#fff; opacity:.5',
+      'color:#aaa; /* comment */ background-color:#fff', 'color:&#35;aaa; background-color:#fff',
+    ].map((style) => paragraph(style)),
+    '<p style=color:#aaa;background-color:#fff>Text</p>',
+    '<div style="color:#aaa; background-color:#fff">Text</div>',
+    paragraph(LOW, ' \t '),
+    paragraph(LOW, 'Prefix <em>nested text</em>'),
+    '<div hidden>' + paragraph(LOW) + '</div>',
+    '<div style="opacity:.5">' + paragraph(LOW) + '</div>',
+    '<link rel="alternate StyleSheet" href="/site.css">' + paragraph(LOW),
+    '<style>@media print { p { color: black } }</style>' + paragraph(LOW),
+    '<section>\r\n  <p class="note"\r\n     style="background-color:#fff;\r\n            color: #aaa">CRLF.</p>\r\n</section>',
+  ];
+  for (const newline of ['\r\n', '\n']) {
+    corpus.push(['😀 <p title="😀" style="color:#aaa; background-color:#fff">First.</p>', '<p style="background-color:#fff;', '  color: #aaa">Second.</p>'].join(newline));
+  }
+  for (const source of corpus) assert.deepEqual(relevant(scan(source)), relevant(scanHtml(source)), source);
+  assert.ok(corpus.filter((source) => relevant(scanHtml(source)).length > 0).length >= 4);
+
+  const found = (outcome) => relevant(outcome).map(({ ruleId }) => ruleId);
+  for (const [source, html, angular] of [
+    // aria-hidden and presentation roles do not exclude inline-text-contrast on the Angular route.
+    [`<p style="${LOW}" aria-hidden="true">Text</p>`, [], ['inline-text-contrast']],
+    [`<div aria-hidden="true"><p style="${LOW}">Text</p></div>`, [], ['inline-text-contrast']],
+    [`<p style="${LOW}" role="none">Text</p>`, [], ['inline-text-contrast']],
+    // Razor server-control exclusions apply to the HTML/Razor route only.
+    [`<div runat="server"><p style="${LOW}">Text</p></div>`, [], ['inline-text-contrast']],
+    // The HTML route reads {{ msg }} as literal text; on Angular it is a runtime value (notice).
+    [`<p style="${LOW}">{{ msg }}</p>`, ['inline-text-contrast'], []],
+    // Pre-existing for every Angular rule (recorded for Phase 4.8): native <template> content is checked on Angular.
+    [`<template><p style="${LOW}">Text</p></template>`, [], ['inline-text-contrast']],
+  ]) {
+    assert.deepEqual(found(scanHtml(source)), html, source);
+    assert.deepEqual(found(scan(source)), angular, source);
+  }
 });

@@ -204,3 +204,14 @@ export const headingOrderMessage = (previous: number, level: number) => `Heading
 
 /** heading-order: a heading more than one level deeper than the heading before it. */
 export const headingSkips = (previous: number, level: number) => level > previous + 1;
+
+/** inline-text-contrast: a `rel` that loads a stylesheet, which may restyle the checked paragraphs. */
+export const relLoadsStylesheet = (value: string) => value.toLowerCase().split(/[\t\r\n\f ]+/).includes("stylesheet");
+/** inline-text-contrast reports declared pairs below the large-text minimum, so text size and weight cannot make them pass. */
+export const contrastTooLow = (ratio: number) => ratio < 3;
+export function inlineContrastMessage(foreground: string, background: string, ratio: number): string {
+  const rounded = ratio.toFixed(2);
+  // A ratio just below 3 would round to "3.00"; show it unrounded so it does not look like a pass.
+  const shown = rounded === "3.00" ? String(ratio) : rounded;
+  return `Declared foreground ${foreground} on background ${background} measures ${shown}:1. `;
+}

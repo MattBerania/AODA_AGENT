@@ -47,9 +47,21 @@ export interface AngularBinding {
   /** Parsed expression, kept for later static resolution. It is never evaluated. */
   readonly ast: Ng.AST;
   readonly value: AngularBindingValue;
+  /**
+   * An object-literal expression's entries, such as `[ngStyle]="{ color: c }"`,
+   * with each value described as a binding value is. Keys are always static.
+   */
+  readonly entries?: readonly AngularMapEntry[];
   readonly span: OffsetSpan;
   readonly keySpan: OffsetSpan;
   readonly valueSpan?: OffsetSpan;
+}
+
+export interface AngularMapEntry {
+  readonly key: string;
+  readonly value: AngularBindingValue;
+  /** The entry's value expression, quotes included for a string literal. */
+  readonly span: OffsetSpan;
 }
 
 export interface AngularEvent {
@@ -167,6 +179,14 @@ export interface AngularParseIssue {
  * static attributes; bindings and events live in `elementInfo`.
  */
 export interface AngularTemplate {
+  /** The template text that every span indexes. */
+  readonly source: string;
+  /**
+   * The template declares a stylesheet: Angular moves `<style>` elements and
+   * `<link rel="stylesheet">` with a relative URL into the component's styles,
+   * so they are not elements here. Other stylesheet links stay elements.
+   */
+  readonly stylesheets: boolean;
   readonly fragment: DocumentFragment;
   /** Rendered elements in source order. Each source element appears exactly once. */
   readonly elements: readonly Element[];
@@ -327,6 +347,12 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
           expression: this.expression(input.value) ?? "",
           ast,
           value: this.bindingValue(ast),
+          ...(ast instanceof this.ng.LiteralMap ? {
+            entries: ast.keys.map(({ key }, index) => {
+              const value = ast.values[index]!;
+              return { key, value: this.bindingValue(value), span: { start: value.sourceSpan.start, end: value.sourceSpan.end } };
+            }),
+          } : {}),
           span: span(input.sourceSpan),
           keySpan: span(input.keySpan),
           ...(input.valueSpan ? { valueSpan: span(input.valueSpan) } : {}),
@@ -606,6 +632,8 @@ export function parseAngularTemplate(ng: AngularCompiler, source: string, fileUr
   return {
     status: "parsed",
     template: {
+      source,
+      stylesheets: parsed.styles.length > 0 || parsed.styleUrls.length > 0,
       fragment: adapter.fragment,
       elements: adapter.elements,
       elementInfo: adapter.elementInfo,

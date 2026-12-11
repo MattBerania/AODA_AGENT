@@ -252,15 +252,15 @@ test('malformed templates return explicit skipped outcomes with the first error 
 });
 
 test('a parsed template is analyzed by the Angular detectors, stays partial, and never falls back to HTML parsing', () => {
-  const source = '<img src="x.png"><p style="color: #777; background-color: #888">x</p>';
-  assert.deepEqual(scanAccessibilityOutcome(source, fileUri).issues.map((issue) => issue.ruleId), ['image-text-alternative', 'inline-text-contrast']);
+  const source = '<img src="x.png"><meta name="viewport" content="user-scalable=no">';
+  assert.deepEqual(scanAccessibilityOutcome(source, fileUri).issues.map((issue) => issue.ruleId), ['image-text-alternative', 'meta-viewport-zoom']);
   const outcome = scanAccessibilityOutcome(source, fileUri, { template, angularCompiler: ready });
   assert.equal(outcome.status, 'partial');
-  // Only adapted rules run; inline-text-contrast is not yet available for Angular templates.
+  // Only adapted rules run; the document-level meta-viewport-zoom is not available for Angular templates.
   assert.deepEqual(outcome.issues.map((issue) => issue.ruleId), ['image-text-alternative']);
   assert.equal(outcome.reason, 'Angular component template (referenced by templateUrl in demo.component.ts). Static analysis completed for ' +
     'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, ' +
-    'image-text-alternative, button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id. ' +
+    'inline-text-contrast, image-text-alternative, button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id. ' +
     'Other checks are not yet available for Angular templates, so coverage is incomplete.');
 });
 

@@ -87,6 +87,7 @@ const expected = {
   '/repo/workspace/src/app/forms/forms.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/reports/reports.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/outline/outline.component.html': 'angular:convention:/repo/workspace/angular.json',
+  '/repo/workspace/src/app/status/status.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/projects/admin/src/app/panel.html': 'angular:templateUrl:/repo/workspace/projects/admin/src/app/admin-panel.ts',
   '/repo/workspace/nested/apps/widget/src/widget.component.html': 'angular:convention:/repo/workspace/nested/angular.json',
   '/repo/workspace/src/index.html': 'html',
@@ -334,7 +335,7 @@ test('current-file and repository scanning classify every fixture consistently; 
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
       assert.equal(current.status, 'partial', path);
-      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, image-text-alternative, button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
+      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, inline-text-contrast, image-text-alternative, button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
       assert.equal(host.collection.entries.get(document.uri).length, current.issues.length, path);
     } else {
       assert.notEqual(current.status, 'skipped', path);
@@ -406,6 +407,21 @@ test('current-file and repository scanning classify every fixture consistently; 
     ['Heading Hierarchy Order not checked: depends on the content of <app-filters>.', 10],
     ['Duplicate Element ID not checked: depends on an id repeated by @for (approvers).', 14],
     ['Duplicate Element ID not checked: depends on the runtime value of [id]="sectionId".', 15],
+  ]);
+  // The status fixture exercises inline-text-contrast (zero-based lines); findings sit on the foreground token.
+  const status = repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith('/status.component.html'))];
+  assert.deepEqual(status.issues.map(({ ruleId, range }) => [ruleId, range]), [
+    ['inline-text-contrast', { startLine: 1, startCharacter: 19, endLine: 1, endCharacter: 26 }],
+    ['inline-text-contrast', { startLine: 3, startCharacter: 21, endLine: 3, endCharacter: 28 }],
+    ['inline-text-contrast', { startLine: 7, startCharacter: 19, endLine: 7, endCharacter: 26 }],
+  ]);
+  assert.match(status.issues[1].message, /^Declared foreground #aaaaaa on background #ffffff measures 2\.32:1\. /);
+  assert.deepEqual(status.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+    ['Inline Text Contrast Review not checked: depends on the runtime value of [style.color]="statusColour".', 4],
+    ['Inline Text Contrast Review not checked: depends on the runtime value of {{ statusMessage }}.', 5],
+    ['Inline Text Contrast Review not checked: depends on the runtime value of [hidden]="collapsed".', 6],
+    ['Inline Text Contrast Review not checked: depends on the runtime value of [ngStyle]="{ \'background-color\': theme.background }".', 8],
+    ['Inline Text Contrast Review not checked: depends on the runtime value of [style.opacity]="fade" on <div>.', 10],
   ]);
   const razorOutcome = repository.outcomes.at(-1);
   assert.deepEqual(razorOutcome.issues, scanAccessibilityOutcome(razor, 'file:///repo/workspace/Views/contact.cshtml').issues);
