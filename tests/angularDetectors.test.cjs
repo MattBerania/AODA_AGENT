@@ -5,7 +5,8 @@ const { getRule } = require('../dist/accessibility/rules.js');
 
 const fileUri = 'file:///repo/workspace/src/app/demo.component.html';
 const template = { kind: 'angular', evidence: 'templateUrl', source: '/repo/workspace/src/app/demo.component.ts' };
-const CHECKS = 'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, ' +
+const CHECKS = 'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, ' +
+  'image-text-alternative, ' +
   'button-name, link-name, iframe-name, form-control-name';
 const ADAPTED = CHECKS.split(', ');
 const COVERAGE = `Angular templates are currently checked for ${CHECKS} only. Other checks are not yet available for Angular templates.`;
@@ -215,7 +216,7 @@ test('Angular outcomes stay partial while detectors are adapted; unadapted rules
   assert.equal(scan('<img [attr.alt]="a"><img [hidden]="h">').reason, `${prefix} 2 checks depend on runtime values and were not decided.`);
 
   // Rules not yet adapted run on the HTML route only.
-  const unadapted = '<div id="a"></div><div id="a"></div><table><tr><td>x</td></tr></table><video></video>';
+  const unadapted = '<div id="a"></div><div id="a"></div><h1>A</h1><h3>C</h3><p style="color: #777; background-color: #888">x</p>';
   assert.ok(scanHtml(unadapted).issues.length >= 3);
   assert.deepEqual(scan(unadapted).issues, []);
 
@@ -990,4 +991,192 @@ test('static markup gives the same form-control-name findings on both routes', (
   const source = '<div runat="server"><input></div>';
   assert.deepEqual(controls(scanHtml(source)), []);
   assert.equal(controls(scan(source)).length, 1);
+});
+
+test('table-headers: data cells need a header that renders with them; Angular control flow, Material and projection', () => {
+  check('table-headers', 'table', {
+    finding: [
+      '<table><tr><td>x</td></tr></table>',
+      '<table><tbody><tr><td>{{ value }}</td></tr></tbody></table>',
+      '<table><ng-container><tr><td>x</td></tr></ng-container></table>',
+      // Repeated or conditional data rows still render inside this table.
+      '<table><tr *ngFor="let r of rows"><td>{{ r }}</td></tr></table>',
+      '<table>@for (r of rows; track r) { <tr><td>{{ r }}</td></tr> }</table>',
+      // A header in a mutually exclusive branch never renders with the data.
+      '<table>@if (x) { <tr><th>H</th></tr> } @else { <tr><td>d</td></tr> }</table>',
+      // Headers belong to the nearest table: a nested table's header does not cover the outer data.
+      '<table><tr><td><table><tr><th>H</th></tr></table></td></tr></table>',
+      '<table role="grid"><tr><td>x</td></tr></table>',
+      '<table [hidden]="false"><tr><td>x</td></tr></table>',
+      '<div aria-hidden="false"><table><tr><td>x</td></tr></table></div>',
+      // Unrelated dynamic bindings and events do not suppress the finding.
+      '<table [class.striped]="s" [attr.data-id]="id" (click)="select()"><tr [ngClass]="c"><td [attr.colspan]="n">x</td></tr></table>',
+    ],
+    clean: [
+      '<table><tr><th>H</th></tr><tr><td>x</td></tr></table>',
+      '<table><tr><th>H</th></tr><tr *ngFor="let r of rows"><td>{{ r }}</td></tr></table>',
+      '<table><thead><tr><th>H</th></tr></thead>@for (r of rows; track r) { <tr><td>{{ r }}</td></tr> }</table>',
+      // A header in the same branch or loop iteration renders whenever the data does.
+      '<table>@if (x) { <tr><th>H</th></tr><tr><td>d</td></tr> }</table>',
+      '<table>@for (r of rows; track r) { <tr><th>{{ r.name }}</th><td>{{ r.value }}</td></tr> }</table>',
+      '<table><tr><th>H</th></tr></table>',
+      '<table></table>',
+      // Header visibility is not checked, as on HTML.
+      '<table><tr><th hidden>H</th><td>x</td></tr></table>',
+      // Content this template cannot see is not counted as data.
+      '<table><app-rows></app-rows></table>',
+      '<table><ng-content></ng-content></table>',
+      '<table><tr><th>H</th></tr><tr><td><table><tr><th>I</th></tr><tr><td>y</td></tr></table></td></tr></table>',
+      '<table hidden><tr><td>x</td></tr></table>',
+      '<div hidden><table><tr><td>x</td></tr></table></div>',
+      '<table aria-hidden="true"><tr><td>x</td></tr></table>',
+      '<table role="presentation"><tr><td>x</td></tr></table>',
+      '<table role="none"><tr><td>x</td></tr></table>',
+      '<table [attr.role]="\'presentation\'"><tr><td>x</td></tr></table>',
+      '<app-data-table [rows]="rows"></app-data-table>',
+      '<mat-table [dataSource]="rows"></mat-table>',
+    ],
+    notice: [
+      ['<table><thead *ngIf="showHeader"><tr><th>H</th></tr></thead><tr><td>x</td></tr></table>',
+        'a conditional header cell (*ngIf="showHeader")'],
+      ['<table>@if (showHeader) { <tr><th>H</th></tr> } <tr><td>x</td></tr></table>', 'a conditional header cell (@if (showHeader))'],
+      ['<table><tr>@for (c of cols; track c) { <th>{{ c }}</th> }</tr>@for (r of rows; track r) { <tr><td>{{ r }}</td></tr> }</table>',
+        'a conditional header cell (@for (cols))'],
+      ['<table><ng-template #h><tr><th>H</th></tr></ng-template><tr><td>x</td></tr></table>',
+        'a header cell in a template fragment (<ng-template>)'],
+      ['<table><ng-template #row><tr><td>x</td></tr></ng-template></table>', 'a data cell in a template fragment (<ng-template>)'],
+      // Angular Material defines cells in template fragments; their rendering is not simulated.
+      ['<table mat-table [dataSource]="rows"><ng-container matColumnDef="name"><th mat-header-cell *matHeaderCellDef>Name</th>' +
+        '<td mat-cell *matCellDef="let row">{{ row.name }}</td></ng-container><tr mat-header-row *matHeaderRowDef="cols"></tr>' +
+        '<tr mat-row *matRowDef="let row; columns: cols"></tr></table>', 'a header cell in a template fragment (*matHeaderCellDef) and 1 more'],
+      ['<table mat-table [dataSource]="rows"><ng-container matColumnDef="name"><td mat-cell *matCellDef="let row">{{ row.name }}</td>' +
+        '</ng-container></table>', 'a data cell in a template fragment (*matCellDef)'],
+      ['<table><ng-content></ng-content><tr><td>x</td></tr></table>', 'content projected into <ng-content>'],
+      ['<table><app-header-row></app-header-row><tr><td>x</td></tr></table>', 'the content of <app-header-row>'],
+      ['<table><app-section><tr><td>x</td></tr></app-section></table>', 'the content of <app-section>'],
+      ['<table><ng-container *ngTemplateOutlet="header"></ng-container><tr><td>x</td></tr></table>',
+        'content rendered into <ng-container> by a directive'],
+      ['<table><thead [innerHTML]="headHtml"></thead><tr><td>x</td></tr></table>', '[innerHTML]="headHtml" on <thead>'],
+      ['<div [hidden]="h"><table><tr><td>x</td></tr></table></div>', '[hidden]="h" on <div>'],
+      ['<table [attr.role]="r"><tr><td>x</td></tr></table>', '[attr.role]="r"'],
+    ],
+  });
+});
+
+test('media-captions: caption tracks, kind bindings, conditional tracks and inserted content', () => {
+  check('media-captions', 'video', {
+    finding: [
+      '<video src="a.mp4"></video>',
+      '<video [src]="url" controls (play)="played()" [class.wide]="wide" [muted]="true" [attr.data-id]="id"></video>',
+      '<video><track kind="subtitles" src="s.vtt"></video>',
+      '<video><track src="s.vtt"></video>',
+      '<video><track [kind]="\'descriptions\'"></video>',
+      '<video><track [attr.kind]="null" src="c.vtt"></video>',
+      // The binding overrides the static attribute.
+      '<video><track kind="captions" [attr.kind]="null"></video>',
+      // A dynamic track source is not evidence of captions.
+      '<video><track [src]="captionUrl" kind="chapters"></video>',
+      // A conditional track that is never a caption track cannot supply captions.
+      '<video>@if (x) { <track kind="subtitles"> }</video>',
+      // aria-hidden and presentation roles do not remove the need for captions (Angular route only).
+      '<video aria-hidden="true"></video>',
+      '<div aria-hidden="true"><video></video></div>',
+      '<video role="presentation"></video>',
+      '<video [attr.aria-hidden]="h"></video>',
+    ],
+    clean: [
+      '<video><track kind="captions" src="c.vtt"></video>',
+      '<video><track kind=" CAPTIONS "></video>',
+      '<video><track [kind]="\'captions\'" [src]="captionUrl"></video>',
+      '<video><track [attr.kind]="\'captions\'"></video>',
+      '<video><track kind="{{ \'captions\' }}"></video>',
+      '<video><source src="a.mp4"><track kind="captions"></video>',
+      '<video><ng-container><track kind="captions"></ng-container></video>',
+      '<video hidden></video>',
+      '<video [hidden]="true"></video>',
+      '<div hidden><video></video></div>',
+      '<audio></audio>',
+      '<app-player [src]="url"></app-player>',
+    ],
+    notice: [
+      ['<video><track [kind]="trackKind"></video>', '[kind]="trackKind" on <track>'],
+      ['<video><track [attr.kind]="k" src="c.vtt"></video>', '[attr.kind]="k" on <track>'],
+      ['<video><track kind="captions" *ngIf="hasCaptions"></video>', 'a conditional caption track (*ngIf="hasCaptions")'],
+      ['<video>@if (hasCaptions) { <track kind="captions"> }</video>', 'a conditional caption track (@if (hasCaptions))'],
+      ['<video>@for (t of tracks; track t.src) { <track [kind]="t.kind" [src]="t.src"> }</video>',
+        'a conditional caption track (@for (tracks)) and 1 more'],
+      ['<video><ng-template #t><track kind="captions"></ng-template></video>', 'a conditional caption track (<ng-template>)'],
+      ['<video><ng-content></ng-content></video>', 'content projected into <ng-content>'],
+      ['<video><app-captions></app-captions></video>', 'the content of <app-captions>'],
+      ['<video><app-captions><track kind="captions"></app-captions></video>', 'the content of <app-captions>'],
+      ['<video [innerHTML]="markup"></video>', '[innerHTML]="markup"'],
+      ['<div [hidden]="h"><video></video></div>', '[hidden]="h" on <div>'],
+    ],
+  });
+});
+
+test('Phase 4.5 rules are checked once in every branch, loop and fragment, with exact ranges', () => {
+  const blocks = [
+    ['@if (a) {', '} @else {', '}'],
+    ['@for (x of xs; track x) {', '} @empty {', '}'],
+    ['<ng-template #tpl>', '', '</ng-template>'],
+    ['<ng-container *ngIf="x">', '', '</ng-container>'],
+  ];
+  const body = '<table><tr><td>x</td></tr></table><video></video>';
+  const source = blocks.map(([open, middle, close]) => `${open} ${body} ${middle}${middle ? ' ' + body + ' ' : ''}${close}`).join('\n');
+  const findings = scan(source).issues.map((issue) => issue.ruleId);
+  for (const ruleId of ['table-headers', 'media-captions']) assert.equal(findings.filter((id) => id === ruleId).length, 6, ruleId);
+
+  const multiline = '<p>😀</p>\r\n<table\r\n  class="totals">\r\n  <tr><td>1</td></tr>\r\n</table>\r\n<video\r\n  controls><track [kind]="k"></video>';
+  const outcome = scan(multiline);
+  assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]),
+    [['table-headers', { startLine: 1, startCharacter: 0, endLine: 2, endCharacter: 17 }]]);
+  assert.equal(text(multiline, outcome.issues[0].range), '<table\r\n  class="totals">');
+  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 5, startCharacter: 0, endLine: 6, endCharacter: 11 }]);
+});
+
+test('static markup gives the same table-headers and media-captions findings on both routes, except documented differences', () => {
+  const ids = ['table-headers', 'media-captions'];
+  const relevant = (outcome) => outcome.issues.filter((issue) => ids.includes(issue.ruleId));
+  const corpus = [
+    '<table><tr><td>x</td></tr></table>',
+    '<table><tr><th>H</th><td>x</td></tr></table>',
+    '<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>x</td></tr></tbody></table>',
+    '<table></table><table><tr><th>H</th></tr></table>',
+    '<table><caption>C</caption><tr><td>x</td></tr></table>',
+    '<table hidden><tr><td>x</td></tr></table>',
+    '<div aria-hidden="true"><table><tr><td>x</td></tr></table></div>',
+    '<table role="presentation"><tr><td>x</td></tr></table>',
+    '<table role="grid"><tr><td>x</td></tr></table>',
+    '<table><tr><th hidden>H</th><td>x</td></tr></table>',
+    '<table><tr><th>H</th></tr><tr><td><table><tr><th>I</th></tr><tr><td>y</td></tr></table></td></tr></table>',
+    '<table><tr><th>H</th></tr><tr><td><table><tr><td>y</td></tr></table></td></tr></table>',
+    '<ul>\r\n  <li><table\r\n    class="x"><tr><td>1</td></tr></table></li>\r\n</ul>',
+    '<p>😀😀</p><table><tr><td>x</td></tr></table>',
+    '<video></video>',
+    '<video src="a.mp4" controls>\r\n  <source src="a.webm">\r\n</video>',
+    '<video><track kind="captions"></video>',
+    '<video><track kind="Captions "></video>',
+    '<video><track kind="subtitles"></video><video><track></video>',
+    '<video><div><track kind="captions"></div></video>',
+    '<video hidden></video>',
+    '<div hidden><video></video></div>',
+  ];
+  for (const source of corpus) assert.deepEqual(relevant(scan(source)), relevant(scanHtml(source)), source);
+  for (const ruleId of ids) assert.ok(corpus.some((source) => scanHtml(source).issues.some((issue) => issue.ruleId === ruleId)), ruleId);
+
+  const found = (outcome) => relevant(outcome).map(({ ruleId }) => ruleId);
+  for (const [source, html, angular] of [
+    // Headers belong to the nearest table on the Angular route; the HTML route counts any descendant th.
+    ['<table><tr><td><table><tr><th>H</th></tr></table></td></tr></table>', [], ['table-headers']],
+    // aria-hidden and presentation roles do not exclude media-captions on the Angular route.
+    ['<video aria-hidden="true"></video>', [], ['media-captions']],
+    ['<div aria-hidden="true"><video></video></div>', [], ['media-captions']],
+    ['<video role="presentation"></video>', [], ['media-captions']],
+    // Razor server-control exclusions apply to the HTML/Razor route only.
+    ['<div runat="server"><table><tr><td>x</td></tr></table></div>', [], ['table-headers']],
+  ]) {
+    assert.deepEqual(found(scanHtml(source)), html, source);
+    assert.deepEqual(found(scan(source)), angular, source);
+  }
 });

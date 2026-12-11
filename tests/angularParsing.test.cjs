@@ -252,15 +252,16 @@ test('malformed templates return explicit skipped outcomes with the first error 
 });
 
 test('a parsed template is analyzed by the Angular detectors, stays partial, and never falls back to HTML parsing', () => {
-  const source = '<img src="x.png"><table><tr><td>x</td></tr></table>';
-  assert.deepEqual(scanAccessibilityOutcome(source, fileUri).issues.map((issue) => issue.ruleId), ['image-text-alternative', 'table-headers']);
+  const source = '<img src="x.png"><div id="a"></div><div id="a"></div>';
+  assert.deepEqual(scanAccessibilityOutcome(source, fileUri).issues.map((issue) => issue.ruleId), ['image-text-alternative', 'duplicate-id']);
   const outcome = scanAccessibilityOutcome(source, fileUri, { template, angularCompiler: ready });
   assert.equal(outcome.status, 'partial');
-  // Only adapted rules run; table-headers is not yet available for Angular templates.
+  // Only adapted rules run; duplicate-id is not yet available for Angular templates.
   assert.deepEqual(outcome.issues.map((issue) => issue.ruleId), ['image-text-alternative']);
   assert.equal(outcome.reason, 'Angular component template (referenced by templateUrl in demo.component.ts). Static analysis completed for ' +
-    'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, button-name, ' +
-    'link-name, iframe-name, form-control-name. Other checks are not yet available for Angular templates, so coverage is incomplete.');
+    'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, ' +
+    'image-text-alternative, button-name, link-name, iframe-name, form-control-name. Other checks are not yet available for ' +
+    'Angular templates, so coverage is incomplete.');
 });
 
 test('compiler loading, unavailability and internal errors produce explicit outcomes', async () => {

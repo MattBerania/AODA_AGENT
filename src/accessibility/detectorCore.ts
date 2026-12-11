@@ -187,3 +187,15 @@ export function isSupportedFormControl(tagName: string, type: string | undefined
   if (tagName === "select" || tagName === "textarea") return true;
   return tagName === "input" && SUPPORTED_INPUT_TYPES.includes(type?.toLowerCase() ?? "text");
 }
+export const TABLE_HEADERS_MESSAGE = "Data table has no <th> header cells. ";
+export const MEDIA_CAPTIONS_MESSAGE = 'Video element has no <track kind="captions"> element. ';
+
+/** A track `kind` value that marks captions, after trimming and lowercasing. */
+export const isCaptionsKind = (value: string) => value.trim().toLowerCase() === "captions";
+
+/** table-headers: a table with data cells and no header cells. */
+export function tableLacksHeaders(hasData: boolean, hasHeader: boolean): boolean;
+export function tableLacksHeaders(hasData: Tri, hasHeader: Tri): Tri;
+export function tableLacksHeaders(hasData: Tri, hasHeader: Tri): Tri {
+  return and(hasData, not(hasHeader));
+}

@@ -85,6 +85,7 @@ const expected = {
   '/repo/workspace/src/app/interactions/interactions.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/naming/naming.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/forms/forms.component.html': 'angular:convention:/repo/workspace/angular.json',
+  '/repo/workspace/src/app/reports/reports.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/projects/admin/src/app/panel.html': 'angular:templateUrl:/repo/workspace/projects/admin/src/app/admin-panel.ts',
   '/repo/workspace/nested/apps/widget/src/widget.component.html': 'angular:convention:/repo/workspace/nested/angular.json',
   '/repo/workspace/src/index.html': 'html',
@@ -332,7 +333,7 @@ test('current-file and repository scanning classify every fixture consistently; 
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
       assert.equal(current.status, 'partial', path);
-      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, image-text-alternative, button-name, link-name, iframe-name, form-control-name\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
+      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, image-text-alternative, button-name, link-name, iframe-name, form-control-name\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
       assert.equal(host.collection.entries.get(document.uri).length, current.issues.length, path);
     } else {
       assert.notEqual(current.status, 'skipped', path);
@@ -382,6 +383,17 @@ test('current-file and repository scanning classify every fixture consistently; 
     ['Form Control Accessible Name not checked: depends on a label that <mat-form-field> may provide.', 8],
     ['Form Control Accessible Name not checked: depends on the runtime value of [attr.aria-label]="notesLabel".', 10],
     ['Form Control Accessible Name not checked: depends on a conditional label (@if (showAlias)).', 13],
+  ]);
+  // The reports fixture exercises table-headers and media-captions (zero-based lines).
+  const reports = repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith('/reports.component.html'))];
+  assert.deepEqual(reports.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [
+    ['table-headers', 1], ['media-captions', 22],
+  ]);
+  assert.deepEqual(reports.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+    ['Data Table Missing Headers not checked: depends on a conditional header cell (*ngIf="showHeader").', 10],
+    ['Data Table Missing Headers not checked: depends on a header cell in a template fragment (*matHeaderCellDef) and 1 more.', 14],
+    ['Video Missing Captions Track not checked: depends on the runtime value of [kind]="demoKind" on <track>.', 24],
+    ['Video Missing Captions Track not checked: depends on a conditional caption track (@if (hasCaptions)).', 25],
   ]);
   const razorOutcome = repository.outcomes.at(-1);
   assert.deepEqual(razorOutcome.issues, scanAccessibilityOutcome(razor, 'file:///repo/workspace/Views/contact.cshtml').issues);

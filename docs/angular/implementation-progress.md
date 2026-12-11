@@ -1,7 +1,7 @@
 # OPS AODA Agent: Angular Implementation Progress
 
-**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: steps 4.1–4.3 approved (4.3 committed as `7e63f29`); step 4.4 (`form-control-name`) implemented (2026-12-10) and awaiting review and manual verification.  
-**Current phase:** Phase 4 — Existing detector compatibility (step 4.4 Ready for review)  
+**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: steps 4.1–4.4 approved with manual verification passed (4.4 committed as `abfea08`); step 4.5 (`table-headers`, `media-captions`) implemented (2026-12-10) and awaiting review and manual verification.  
+**Current phase:** Phase 4 — Existing detector compatibility (step 4.5 Ready for review)  
 **Owner:** Matthew  
 **Target:** eApprovals (Angular 18)  
 **Initial milestone:** Thursday, December 10, 2026
@@ -16,7 +16,7 @@ Read alongside [`implementation-plan.md`](implementation-plan.md) and the reposi
 | 1 | Angular template identification | Implemented | Implemented 2026-12-09; accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 410 of 410 at the time (394 existing + 16 new). **Outstanding verification:** no dedicated Phase 1 Extension Development Host check is recorded. See the log entry. |
 | 2 | Angular parsing | Implemented | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 423 of 423 at the time. **Extension Development Host:** Matthew confirmed (2026-12-09) that the compiler loads and `archive.component.html` parsed two elements. **Outstanding verification:** the other Section 8 manual steps, the minimum VS Code 1.95 host and VSIX packaging. See the log entries. |
 | 3 | Dynamic value handling | Implemented | Implemented 2026-12-09 (decisions D1–D9 approved); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 435 of 435 at the time. No extension-visible change, so no Extension Development Host check was needed. See the log entry. |
-| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) approved (committed as `7e63f29`). **Step 4.4** (`form-control-name`) Ready for review (2026-12-10): `npm run typecheck` exits 0; `npm test` passes 461 of 461 (458 existing; the shared coverage-text constant and two reason assertions updated intentionally, and the consistency test extended for the new fixture; + 3 new). **Outstanding:** 4.4 Extension Development Host check (Section 8), not yet performed. See the log entries. |
+| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) approved (committed as `7e63f29`). **Step 4.4** (`form-control-name`) approved; Matthew completed the Extension Development Host verification successfully (2026-12-10; committed as `abfea08`). **Step 4.5** (`table-headers`, `media-captions`) Ready for review (2026-12-10): `npm run typecheck` exits 0; `npm test` passes 465 of 465 (461 existing; the shared coverage-text constant, two reason assertions and the two "unadapted rule" examples updated intentionally, and the consistency test extended for the new fixture; + 4 new). **Outstanding:** 4.5 Extension Development Host check (Section 8), not yet performed. See the log entries. |
 | 5 | Scanner integration | Not started | Adapted-rule findings already reach current-page, repository and automatic rescans through the existing paths (decision E1). The remaining Phase 5 scope is not started. |
 | 6 | Testing and validation | Not started | Incremental tests required in all earlier phases |
 
@@ -60,7 +60,7 @@ Allowed status values: Not started, In progress, Blocked, Ready for review, Impl
 | Presence semantics (E4) | **Approved 2026-12-09:** a property binding to a string-reflected attribute (`[alt]="x"`, `alt="{{ x }}"`) makes the attribute present; `[attr.alt]=expr` and a blank `[alt]` are unknown. D3 (the value stays unresolved) is unchanged. |
 | Rule-specific exclusion (E5) | **Approved 2026-12-09:** per-rule `hidden` / `aria-hidden` / presentation-role policy on Angular; HTML keeps its global `isExcluded()`; differences are documented. Implemented in 4.2 (`ExclusionPolicy` in `angularValues.ts`, one policy per rule in `angularDetectors.ts`); the policy table is in `docs/scanner-reference.md`. |
 | Reuse approach (E6) | **Approved 2026-12-09:** shared `detectorCore.ts` plus an Angular runner; the HTML loop is unchanged apart from extracting shared pieces. Supersedes Section 5 item 6 ("extract the detector loop"). |
-| Additional property semantics (E7) | **Approved 2026-12-09.** Implemented in 4.2 where the rules need them, after verification against Angular 18.2.14's DOM schema and `_ATTR_TO_PROP` and the HTML specification's reflection rules: `[tabindex]`/`[tabIndex]` (integer literals), `type` on `input`/`button`, `disabled` on its native elements, `href` on `a`/`area` (presence only), and `routerLink` on anchors (an `href` only). `id`, `for`↔`htmlFor` and `kind` remain for later steps. **4.3/4.4 (2026-12-10):** `[id]` (string, every element) and `[for]`/`[htmlFor]` on `label` (`_ATTR_TO_PROP` maps `for` to `htmlFor`; Angular's schema lists `htmlFor` on `label`; `HTMLLabelElement.htmlFor` reflects `for`) are implemented. `kind` remains for 4.5. |
+| Additional property semantics (E7) | **Approved 2026-12-09.** Implemented in 4.2 where the rules need them, after verification against Angular 18.2.14's DOM schema and `_ATTR_TO_PROP` and the HTML specification's reflection rules: `[tabindex]`/`[tabIndex]` (integer literals), `type` on `input`/`button`, `disabled` on its native elements, `href` on `a`/`area` (presence only), and `routerLink` on anchors (an `href` only). `id`, `for`↔`htmlFor` and `kind` remain for later steps. **4.3/4.4 (2026-12-10):** `[id]` (string, every element) and `[for]`/`[htmlFor]` on `label` (`_ATTR_TO_PROP` maps `for` to `htmlFor`; Angular's schema lists `htmlFor` on `label`; `HTMLLabelElement.htmlFor` reflects `for`) are implemented. `kind` remains for 4.5. **4.5 (2026-12-10):** `[kind]` on `track` (string; Angular's schema lists `kind` on `track`; the `HTMLTrackElement.kind` setter writes the `kind` attribute as given) is implemented. |
 | Probable-directive heuristic (E8) | **Rejected 2026-12-09.** An attribute containing uppercase letters is not evidence that a directive provides accessibility behaviour. Findings are not suppressed because an element carries a probable directive; directive-input and host-binding limitations are documented instead (`docs/scanner-reference.md`, "Angular detectors"). |
 | Document-level rules on component templates (E9) | **Approved 2026-12-09:** `document-language`, `document-title`, `landmark-main` and `meta-viewport-zoom` are not applicable and not run (to be recorded at 4.8) |
 | Review cadence (E10) | **Approved 2026-12-09:** stop for review after 4.1, 4.3, 4.6 and 4.8 |
@@ -118,9 +118,9 @@ Shared parser coupling for all rules: detectors read parse5 `Element` fields (`t
 | `clickable-non-interactive` | 2.1.1, 4.1.2 | `div`/`span` with `onclick` and missing `tabindex` or `role` | Recognize the `(click)` event binding. Treat bound `tabindex`/`role` as present. | Directive host bindings may add `tabindex`/`role` (false-positive risk) | Requires adaptation (partial) | **Partial (Phase 4.2, 2026-12-09).** Shared verdict and message with HTML. Element-level `(click)`/`on-click` or static `onclick`; `(document:click)`, `(window:click)` and `(body:click)` are ignored. `tabindex` by presence (`[tabIndex]` always writes it; `[attr.tabindex]=expr` is unknown); `role` by resolved non-blank value (`[role]` unresolved, D4). Exclusion: `hidden` only. Partial because directive host bindings/listeners are invisible; per E8, findings are not suppressed for probable directives. Differences: not excluded by `aria-hidden` or presentation roles. Tests as above. |
 | `tabindex-positive` | 2.4.3 | Static integer `tabindex > 0` | Resolve literal `[tabindex]`, `[attr.tabindex]` and interpolation. Dynamic values produce no finding. | — | Requires adaptation (attribute resolution only) | **Supported (Phase 4.2, 2026-12-09).** Shared verdict and message with HTML. Static, `[attr.tabindex]`, `[tabindex]`/`[tabIndex]` integer literals (int32) and literal interpolation resolve; other literals and expressions produce notices. Exclusion: `hidden` only. Differences: not excluded by `aria-hidden` or presentation roles. Tests as above. |
 | `duplicate-id` | 4.1.1, 4.1.2 | Static IDs repeated in the file | Exclude dynamic IDs. Do not compare IDs across exclusive branches. IDs inside `@for`/`*ngFor` repeat at runtime but appear once in source. | Runtime duplication from loops cannot be reported reliably | Requires adaptation (partial) | Not assessed |
-| `table-headers` | 1.3.1 | `table` containing `td` descendants but no `th` descendants | Traverse structural templates and `ng-container` (for example, Material `*matHeaderCellDef`). Header rows inside child components make the result uncertain. | — | Requires adaptation | Not assessed |
+| `table-headers` | 1.3.1 | `table` containing `td` descendants but no `th` descendants | Traverse structural templates and `ng-container` (for example, Material `*matHeaderCellDef`). Header rows inside child components make the result uncertain. | — | Requires adaptation | **Partial (Phase 4.5, 2026-12-10).** Shared verdict and message with HTML (`tableLacksHeaders`). Cells belong to the nearest table. A data cell is data whenever it renders (branches and loops), undecided in a template fragment or projected into a component. A header covers a data cell only if it renders whenever the data cell does; exclusive headers never cover; conditional, repeated and fragment headers are undecided. Components, `<ng-content>`, outlets and `[innerHTML]` may supply headers (undecided) but are never data. Angular Material tables are undecided (not simulated). Exclusion: `hidden`, `aria-hidden`, presentation role (as HTML). Differences: nested-table headers do not count for the outer table; Razor `runat`/`asp-*`. Partial: rows and headers from components, projection and Material are invisible. Tests: `tests/angularDetectors.test.cjs` and the `reports` fixture. |
 | `aria-hidden-focusable` | 1.3.1, 4.1.2 | Literal `aria-hidden="true"` on a focusable element | Resolve `[attr.aria-hidden]` literals. Treat `routerLink` as focusable. A dynamic `[disabled]` makes the result uncertain. | — | Requires adaptation | **Supported (Phase 4.2, 2026-12-09).** Shared verdict and message with HTML: own resolved `aria-hidden="true"` and focusable (valid integer `tabindex`, else native focusability with `disabled`, input `type` and anchor `href`). Anchors: `[href]` is present; static `routerLink` or a non-null literal `[routerLink]` adds an `href` (E7), never removes one. Exclusion: `hidden` on the element or an ancestor. Differences: ancestor `hidden` excludes (HTML checks only the element's own). Tests as above. |
-| `media-captions` | 1.2.2 | `video` without `track[kind=captions]` | Traverse control flow inside `video`. Treat a bound `kind` as uncertain. | — | Requires adaptation (minor) | Not assessed |
+| `media-captions` | 1.2.2 | `video` without `track[kind=captions]` | Traverse control flow inside `video`. Treat a bound `kind` as uncertain. | — | Requires adaptation (minor) | **Supported (Phase 4.5, 2026-12-10).** Shared verdict and message with HTML (`isCaptionsKind`). Track `kind` resolves from static, `[attr.kind]` and `[kind]` (E7). Conditional, repeated and fragment tracks, tracks projected into components, and components, `<ng-content>`, outlets and `[innerHTML]` inside the video are undecided; a track that is never a caption track does not help. Media and track sources are ignored. Exclusion: `hidden` only (approved E5 table). Differences: not excluded by `aria-hidden` or presentation roles; Razor `runat`/`asp-*`. Tests as above. |
 
 Summary of the 18 detectors (corrected 2026-12-09):
 
@@ -138,7 +138,9 @@ Phase 4.2 (2026-12-09): `iframe-name`, `tabindex-positive` and `aria-hidden-focu
 
 Phase 4.3 (2026-12-10): `button-name`, `link-name` and `empty-heading` are Supported.
 
-Phase 4.4 (2026-12-10): `form-control-name` is Partial. Angular compatibility count: **9 of the 14 applicable detectors** adapted (7 Supported, 2 Partial); the 4 document-level detectors are not applicable (E9, recorded at 4.8). The remaining 5 applicable detectors (`table-headers`, `media-captions`, `duplicate-id`, `heading-order`, `inline-text-contrast`) are not run on Angular templates yet (Angular status **Not assessed**). Planned statuses for them are in the Phase 4 plan and are not claimed until each step is implemented and tested.
+Phase 4.4 (2026-12-10): `form-control-name` is Partial.
+
+Phase 4.5 (2026-12-10): `media-captions` is Supported and `table-headers` is Partial. Angular compatibility count: **11 of the 14 applicable detectors** adapted (8 Supported, 3 Partial); the 4 document-level detectors are not applicable (E9, recorded at 4.8). The remaining 3 applicable detectors (`duplicate-id`, `heading-order`, `inline-text-contrast`) are not run on Angular templates yet (Angular status **Not assessed**). Planned statuses for them are in the Phase 4 plan and are not claimed until each step is implemented and tested.
 
 Duplicate IDs and heading-order follow the control-flow rules in plan Section 5.1. Report only what holds in every rendering in which the related elements appear. Exclusive branches are not compared. Independent, repeated and fragment-separated pairs are unknown.
 
@@ -208,7 +210,7 @@ Approved items are recorded in Section 2. The following remain open:
 
 ### Stretch target
 
-- [ ] All statically compatible existing detectors adapted. *(9 of 14 applicable after Phase 4.4.)*
+- [ ] All statically compatible existing detectors adapted. *(11 of 14 applicable after Phase 4.5.)*
 - [ ] Current-file, repository-wide and automatic rescanning integrated.
 - [ ] Angular automated tests established and existing regressions passing.
 - [ ] Initial authorized eApprovals validation performed.
@@ -704,8 +706,94 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
   - Labels supplied across components or by directives are not visible.
   - Repeated ids inside loops are undecided, not reported (4.6 will revisit dynamic/duplicate id coverage).
   - The manual launch configuration uses `${env:TEMP}` (Windows).
+- **Developer review:** Approved by Matthew (2026-12-10); Extension Development Host verification completed successfully; committed as `abfea08`.
+- **Next action:** Step 4.5.
+
+### 2026-12-10 — Phase 4.5: `table-headers`, `media-captions`
+
+- **Status:** Ready for review. Manual Extension Development Host verification **not yet performed**. Phase 4 overall: In progress.
+- **Branch / commit:** `Angular_Integration` @ `abfea08` (Phase 4.4), clean tree before the step; `typecheck` exited 0 and `npm test` passed 461 of 461 before any change. Phase 4.5 changes are uncommitted.
+- **Decisions applied:** E5 per-rule exclusion as approved in the Phase 4 plan (`table-headers`: `hidden`, `aria-hidden`, presentation role; `media-captions`: `hidden` only); strict D8; E7 for `[kind]`; E8 rejected; partial outcomes. Dynamic/repeated ID coverage left for 4.6.
+- **Summary:**
+  - Both rules run through the existing rule table, in the HTML loop's order (after `empty-heading`).
+  - A shared `subtree()` traversal lists a table's or video's rendered descendants, stops at nested tables for `table-headers`, and records content the template cannot see: custom elements, `<ng-content>`, outlets and `[innerHTML]`.
+  - **`table-headers`** checks each data cell, three-valued:
+    - Is it data? Yes whenever it renders, even in branches and loops. Undecided in a template fragment or when projected into a component.
+    - Is it covered? A header covers it when the header renders whenever the cell does (relationship from `divergence()`).
+    - Exclusive headers never cover; conditional, repeated and fragment headers are undecided. Invisible content may supply headers but is never data.
+  - **`media-captions`** resolves each track's `kind`. A conditional, repeated, fragment or component-projected track is undecided; invisible content inside the video is undecided.
+- **Native semantics verified:**
+  - Angular 18.2.14's schema: `track^[HTMLElement]|!default,kind,label,src,srclang`, so `kind` is a string property.
+  - MDN / HTML `dom-track-kind`: the setter writes the `kind` attribute as given (`"CAPTIONS"`); the getter is limited to known values.
+- **Files changed and why:**
+  - `src/accessibility/detectorCore.ts`: `TABLE_HEADERS_MESSAGE`, `MEDIA_CAPTIONS_MESSAGE`, `isCaptionsKind`, `tableLacksHeaders`.
+  - `src/accessibility/scanner.ts`: the HTML route uses them (behaviour-preserving extraction).
+  - `src/accessibility/angularValues.ts`: `kind` string reflection on `track`.
+  - `src/accessibility/angularDetectors.ts`:
+    - `subtree()`, `insertedContent()` (factored out of `contentMayName()`), `hostCause()`;
+    - `tableLacksHeadersFact()`, `videoHasCaptions()`;
+    - an optional noun for `rendered()`;
+    - two rules.
+  - `tests/angularDetectors.test.cjs`: 4 new tests (one per rule with finding/clean/notice tables, control flow and ranges, static parity with documented differences); the shared coverage constant and "unadapted rule" example.
+  - `tests/angularParsing.test.cjs`, `tests/angularTemplates.test.cjs`: reason text and example; the `reports` fixture's classification, findings and notices.
+  - `tests/fixtures/angular/workspace/src/app/reports/reports.component.html` (new) and README.
+  - `docs/scanner-reference.md`: statuses, "Table cells and caption tracks", `[kind]`, exclusion rows, differences and limitations.
+- **Tests / commands / actual results:**
+  - `npm run typecheck` exited 0.
+  - `npm test` passed 465 of 465 with exit 0.
+  - The manual-check edits in Section 8 were each run through the scanner beforehand, and the expected results come from those runs.
+  - No expectation in `tests/scanner.test.cjs` or `tests/inlineContrast.test.cjs` changed.
+- **Acceptance criteria (step 4.5), each covered by tests:**
+  - **Tables:**
+    - native tables with and without headers;
+    - static, repeated and conditional data rows;
+    - conditional, looped, fragment and exclusive headers;
+    - headers and data in the same branch or loop iteration;
+    - nested tables;
+    - presentation, role and visibility exclusions (including D8);
+    - Angular Material with and without a header cell definition;
+    - `<mat-table>` and custom table components (not checked);
+    - components, projection, outlets and `[innerHTML]`;
+    - unrelated dynamic bindings.
+  - **Video:**
+    - missing tracks; non-caption kinds; missing `kind`;
+    - constant and dynamic `[kind]`/`[attr.kind]`; binding overrides;
+    - dynamic media and track sources;
+    - conditional, looped, fragment and component-projected tracks;
+    - projection and `[innerHTML]`;
+    - `audio` and custom players (not checked);
+    - exclusion policy.
+  - **Both:**
+    - control flow (6 copies each);
+    - exact CRLF/surrogate/multi-line ranges;
+    - a 22-snippet static corpus identical on both routes, with the documented differences asserted;
+    - current-page/repository consistency for the `reports` fixture.
+  - **Remaining:** Section 8 manual check.
+- **Deviations from the approved plan:**
+  - Cells belong to the nearest table on the Angular route, an intentional difference from the HTML route, which counts nested-table headers for the outer table. Requested for 4.5; documented.
+  - Content the template cannot see is counted only as possible headers or tracks, never as data. This avoids notices for tables whose rows are all projected, matching the HTML route, which reports nothing without visible `td`.
+  - `media-captions` uses the approved `hidden`-only exclusion, so `aria-hidden`/presentation videos are reported on the Angular route only.
+  - A synthetic fixture was added.
+- **Self-review:**
+  - **False-positive controls:**
+    - Exclusive headers are not assumed to coexist with data.
+    - Fragment and component-projected data cells, Material tables, conditional or dynamic tracks, and invisible content are undecided.
+    - Custom table and player components are not checked.
+  - **False-positive risks:**
+    - A directive or `*ngTemplateOutlet` on a non-`ng-container` element that renders headers is not visible (E8).
+    - The nested-table difference reports a table whose only headers live in a nested table. This is a genuine missing-header pattern, but new compared with HTML.
+  - **False negatives (HTML parity):**
+    - hidden or empty headers count as headers;
+    - `scope` and layout tables are not assessed;
+    - a track inside a non-direct descendant counts;
+    - track content is not validated.
+  - **Expected notices:** Angular Material tables, `*ngFor` column headers, `*ngIf` headers and conditional tracks.
+- **Limitations:**
+  - Exhaustive header branches (`@if { th } @else { th }`) are undecided.
+  - Rows rendered entirely by components or projection are not reported.
+  - `*ngFor` steps show without their expression in notices, because the adapter records only the key binding.
 - **Developer review:** Pending
-- **Next action:** Matthew reviews 4.4 and runs the Section 8 manual check. Step 4.5 (`table-headers`, `media-captions`) must not start without approval.
+- **Next action:** Matthew reviews 4.5 and runs the Section 8 manual check. Step 4.6 (`duplicate-id`, `heading-order`) must not start without approval; resolve the dynamic and repeated ID questions first.
 
 ### Entry template (copy for future sessions)
 
@@ -726,35 +814,45 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ## 8. Next session
 
-Phase 4.4 is implemented and ready for review. Manual Extension Development Host verification has **not** been performed. Phases 4.1–4.3 are approved; Phases 1–3 are implemented, with outstanding verification listed in Section 1.
+Phase 4.5 is implemented and ready for review. Manual Extension Development Host verification has **not** been performed. Phases 4.1–4.4 are approved; Phases 1–3 are implemented, with outstanding verification listed in Section 1.
 
 1. Review:
-   - `formControlMayHaveName()`, `labelAssociated()`, `divergence()` and `supportedControl()` in `src/accessibility/angularDetectors.ts`
-   - `htmlFor` handling in `src/accessibility/angularValues.ts`
-   - the 4.4 tests in `tests/angularDetectors.test.cjs`
-2. **Manual Phase 4.4 check (Extension Development Host).**
-   - Select **Run OPS AODA Agent (manual Angular copy)** and press F5. It builds, recreates `%TEMP%\ops-aoda-manual` (copies of `fixtures/angular/workspace` and `fixtures/legacy`) and opens it. Wait for the compiler to load. Edit only this copy.
-   - Open `workspace/src/app/forms/forms.component.html` and run **OPS AODA: Scan Current Page**.
-     - Expect "partial scan. 3 findings", with a reason listing nine checks and ending "4 checks depend on runtime values and were not decided."
-     - Expect **Form Control Accessible Name** entries on:
-       - line 2 (`<input type="text" formControlName="nickname">`)
-       - line 7 (`<input id="town" …>`: its label says `for="city"`)
-       - line 10 (`<select formControlName="province">`)
-     - Expect no entry on lines 4 (labelled `email`), 5 (wrapped `phone`), 12 (hidden input), or on the undecided lines 8 (`[id]="countryId"`), 9 (`mat-form-field`), 11 (bound `aria-label`) and 14 (conditional `alias` label).
-   - Automatic rescans, one edit at a time, undoing each:
-     - Line 2: add `aria-label="Nickname"`. Expect the line-2 entry to disappear.
-     - Line 6: change `for="city"` to `for="town"`. Expect the line-7 entry to disappear.
-     - Line 4: change `id="email"` to `id="mail"`. Expect a new entry on line 4 ("partial scan. 4 findings").
-     - Line 8: change `[id]="countryId"` to `id="country"`. Expect no entry and "3 checks depend…".
-     - Line 13: remove the `@if (showAlias) {` wrapper and its closing `}`, leaving the label. Expect no entry and "3 checks depend…".
-     - Line 13: change the `@if` to `@if (showAlias) { <label for="alias">Alias</label> } @else { <input id="alias"> }` and delete line 14. Expect a new entry on that line 13 `@else` input (the label never renders with it), 4 findings and "3 checks depend…".
+   - `subtree()`, `tableLacksHeadersFact()` and `videoHasCaptions()` in `src/accessibility/angularDetectors.ts`
+   - the 4.5 tests in `tests/angularDetectors.test.cjs`
+2. **Manual Phase 4.5 check (Extension Development Host).**
+   - Select **Run OPS AODA Agent (manual Angular copy)** and press F5. It recreates `%TEMP%\ops-aoda-manual` and opens it. Wait for the compiler to load. Edit only this copy.
+   - Open `workspace/src/app/reports/reports.component.html` and run **OPS AODA: Scan Current Page**.
+     - Expect "partial scan. 2 findings", with a reason listing eleven checks and ending "4 checks depend on runtime values and were not decided."
+     - Expect these Problems entries:
+       - **Data Table Missing Headers** on line 2 (`<table class="totals">`)
+       - **Video Missing Captions Track** on line 23 (`<video src="/assets/intro.mp4" controls>`)
+     - Expect no entry on lines 5 (orders table: header plus `@for` rows) and 24 (captioned video).
+     - Expect undecided checks (notices, not in Problems) on:
+       - line 11: a conditional header cell (`*ngIf="showHeader"`)
+       - line 15: Angular Material, "a header cell in a template fragment (`*matHeaderCellDef`) and 1 more"
+       - line 25: `[kind]="demoKind" on <track>`
+       - line 26: a conditional caption track (`@if (hasCaptions)`)
+   - Automatic rescans, one edit at a time, undoing each before the next:
+
+     | Edit | Expected |
+     | --- | --- |
+     | Line 3: `<td>Total</td>` → `<th>Total</th>` | Line-2 entry disappears; 1 finding |
+     | Line 2: add `role="presentation"` to the table | Line-2 entry disappears; 1 finding |
+     | Line 12: remove ` *ngIf="showHeader"` | Still 2 findings; "3 checks depend…" |
+     | Line 12: delete the whole `<thead …>` line | New **Data Table Missing Headers** entry on the history table (line 11); 3 findings; "3 checks depend…" |
+     | Line 23: add `<track kind="captions" src="/assets/intro.vtt">` inside the video | Line-23 entry disappears; 1 finding |
+     | Line 23: add `aria-hidden="true"` to the video | Line-23 entry remains (aria-hidden does not remove the need for captions) |
+     | Line 25: `[kind]="demoKind"` → `kind="subtitles"` | New **Video Missing Captions Track** entry on line 25; 3 findings; "3 checks depend…" |
+     | Line 25: `[kind]="demoKind"` → `[kind]="'captions'"` | No new entry; 2 findings; "3 checks depend…" |
+
    - Regression checks in the same window:
-     - `workspace/src/app/naming/naming.component.html`: 4 findings.
+     - `forms.component.html`: 3 findings.
+     - `naming.component.html`: 4 findings.
      - `interactions.component.html`: 4 findings.
      - `gallery.component.html`: 1 finding.
      - `workspace/src/assets/help.html`: `analyzed`.
      - **OPS AODA: Scan Repository**: no failures; `legacy/contact.cshtml` 4 findings.
-   - To restore the copy, relaunch the configuration or run `npm run manual:workspace`. Confirm `git status` shows no changes under `tests/fixtures`.
-   - Record the results in Section 1 and the 4.4 log entry.
-3. Before step 4.6: revisit dynamic and repeated ID coverage (`duplicate-id`, and the 4.4 loop rule).
+   - Relaunch the configuration or run `npm run manual:workspace` to restore the copy, and confirm `git status` shows no changes under `tests/fixtures`.
+   - Record the results in Section 1 and the 4.5 log entry.
+3. Before step 4.6: decide the dynamic and repeated ID policy for `duplicate-id` (silent skip vs notices for dynamic IDs; IDs inside loops; the 4.4 loop rule for label association) and confirm the heading-order approach for exclusive and conditional headings.
 4. Raise the Section 5 Bradley coordination items before Phase 5.

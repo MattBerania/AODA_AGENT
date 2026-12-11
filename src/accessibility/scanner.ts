@@ -7,7 +7,8 @@ import {
   ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector,
   EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, FORM_CONTROL_NAME_MESSAGE, IFRAME_NAME_MESSAGE, iframeLacksName,
   IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable,
-  isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl,
+  isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl, isCaptionsKind, MEDIA_CAPTIONS_MESSAGE,
+  tableLacksHeaders, TABLE_HEADERS_MESSAGE,
   LINK_NAME_MESSAGE, NAMING_ATTRIBUTES, NON_CONTENT_TAGS, parseTabIndex, positiveTabIndexMessage,
 } from "./detectorCore";
 import { readInlineContrast } from "./inlineContrast";
@@ -262,7 +263,7 @@ function hasCaptionsTrack(video: Element): boolean {
     if (!("tagName" in node)) continue;
     if (
       node.tagName === "track" &&
-      node.attrs.some(({ name, value }) => name === "kind" && value.trim().toLowerCase() === "captions")
+      node.attrs.some(({ name, value }) => name === "kind" && isCaptionsKind(value))
     ) {
       return true;
     }
@@ -379,8 +380,8 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
 
     // Rule: table-headers
     if (node.tagName === "table") {
-      if (hasDescendantTag(node, "td") && !hasDescendantTag(node, "th")) {
-        addIssue("table-headers", startTag, "Data table has no <th> header cells. ");
+      if (tableLacksHeaders(hasDescendantTag(node, "td"), hasDescendantTag(node, "th"))) {
+        addIssue("table-headers", startTag, TABLE_HEADERS_MESSAGE);
       }
       continue;
     }
@@ -388,7 +389,7 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     // Rule: media-captions
     if (node.tagName === "video") {
       if (!hasCaptionsTrack(node)) {
-        addIssue("media-captions", startTag, 'Video element has no <track kind="captions"> element. ');
+        addIssue("media-captions", startTag, MEDIA_CAPTIONS_MESSAGE);
       }
       continue;
     }

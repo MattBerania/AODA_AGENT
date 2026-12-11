@@ -251,6 +251,7 @@ Names match case-insensitively on HTML elements and exactly on SVG and MathML.
 | `[alt]` or `[title]` literal string, number or boolean | Known |
 | `[id]` literal string, number or boolean (every HTML element) | Known; `null`/`undefined` are unresolved |
 | `[for]` or `[htmlFor]` on `label`; literal string, number or boolean | Known as the `for` attribute; `null`/`undefined` are unresolved |
+| `[kind]` on `track`; literal string, number or boolean | Known as the `kind` attribute; `null`/`undefined` are unresolved |
 | `[alt]` or `[title]` bound to `null` or `undefined` | Unresolved (`property-literal`) |
 | `[tabindex]` or `[tabIndex]` integer literal, or integer string such as `'07'` (int32 range) | Known as the integer the `tabIndex` setter writes (`"7"`) |
 | `[tabIndex]` other literals (`1.5`, `true`, `null`, `'abc'`) | Unresolved (`property-literal`) |
@@ -273,7 +274,10 @@ specification fix the result. Angular binds `[tabindex]` to the DOM `tabIndex`
 property and `[for]` to `htmlFor` (`DomElementSchemaRegistry` `_ATTR_TO_PROP`),
 and its DOM schema limits `disabled`, `type`, `href` and `htmlFor` to the
 elements listed above. `HTMLLabelElement.htmlFor` reflects the `for`
-attribute; `HTMLOutputElement.htmlFor` is a token list and is not modelled. The HTML
+attribute; `HTMLOutputElement.htmlFor` is a token list and is not modelled.
+`HTMLTrackElement.kind` (a string on `track` in Angular's schema) sets the
+`kind` attribute to the given value; its getter is limited to known values,
+which does not affect the attribute. The HTML
 specification's reflection rules (Common DOM interfaces, "Reflecting content
 attributes in IDL attributes") say that `DOMString` and `long` setters always
 write the attribute, a `long` as an integer string, and boolean setters add
@@ -371,6 +375,8 @@ unavailable compiler and internal errors keep their earlier outcomes.
 | `button-name` | Supported (Phase 4.3) | Same verdict and message as HTML: no possible name from naming attributes, content, a wrapping `<label>`, or a `<label for>` matching the button's `id` (label content is not validated, as on HTML). A dynamic `id` or `for` that may associate a label is undecided. |
 | `link-name` | Supported (Phase 4.3) | Same verdict and message as HTML for an anchor with an `href` (presence, or `routerLink` evidence as for `aria-hidden-focusable`) and no possible name. A bound `routerLink` that may be nullish makes the `href` undecided. |
 | `form-control-name` | Partial (Phase 4.4) | Same verdict and message as HTML for `select`, `textarea` and supported `input` types (a missing type is `text`; the type is lowercased, not trimmed; an unresolved `[type]` is undecided). A control is possibly named by a naming attribute, any `role`, a custom-element ancestor such as `mat-form-field` (undecided: the component may supply a label), a duplicate `id` that can render with it, or an associated label whose content may name it (see "Form control labels"). Partial because labels supplied by parent components or directives are not visible. |
+| `table-headers` | Partial (Phase 4.5) | Same verdict and message as HTML for a native `table` with data cells (`td`) and no header cells (`th`). Cells belong to the nearest table; nested tables are checked on their own. See "Table cells and caption tracks". Partial because rows and headers supplied by components, projection, outlets or Angular Material cell definitions are not visible. Custom table components (`<mat-table>`, `<app-table>`) are not checked. |
+| `media-captions` | Supported (Phase 4.5) | Same verdict and message as HTML: a `video` with no descendant `track` whose `kind` is `captions` (trimmed, case-insensitive; static, `[attr.kind]` or `[kind]`). `audio` is not checked, as on HTML. A caption track's source, language and content are not validated. |
 | All other rules | Not yet available | Not run on Angular templates. Ordinary HTML and CSHTML still run them. |
 
 Every rule is checked once per source element in every branch, loop and
@@ -425,6 +431,25 @@ An associated label names the control when its content may supply a name
 supply nor suppress a name, and a placeholder is not a name. Custom form
 components are not checked; only native controls are.
 
+**Table cells and caption tracks** (`table-headers`, `media-captions`) look at
+the element's rendered descendants, stopping at nested tables for
+`table-headers`.
+
+| Content | `table-headers` | `media-captions` |
+| --- | --- | --- |
+| Static content, or content under control flow the table/video shares | Data or header cell as on HTML | Caption track as on HTML |
+| A data cell in a branch or loop (`@if`, `@for`, `*ngIf`, `*ngFor`) | Data: it renders inside this table whenever it renders | — |
+| A header cell that renders whenever the data cell does (no control flow the data cell does not share, ignoring `ng-container`) | Covers it | — |
+| A header cell in a mutually exclusive branch from the data cell | Does not cover it | — |
+| A header cell or track under other control flow (`@if`, `@for`, `*ngIf`, `*ngFor`, `ng-template`) | Undecided: `a conditional header cell (…)`, `a header cell in a template fragment (…)` | Undecided: `a conditional caption track (…)` |
+| A data cell in a template fragment (`ng-template`, `*matCellDef` and other structural directives) | Undecided: it may render elsewhere or not at all | — |
+| Content inside a custom element, `<ng-content>`, an `ng-container` outlet, or `[innerHTML]` | May supply headers (undecided); never counted as data | May supply a track (undecided) |
+| A dynamic `kind` | — | Undecided |
+
+Angular Material tables (`<table mat-table>`) define their cells in
+`*matHeaderCellDef`/`*matCellDef` fragments, so they are undecided; the
+component library's rendering is not simulated.
+
 **Per-rule exclusion policy.** The HTML route skips an element for most rules
 when `hidden` or `aria-hidden="true"` is on it or an ancestor, or when it has a
 presentation role. On Angular templates each rule honours only the mechanisms
@@ -440,6 +465,8 @@ the focus order, and a presentation role is ignored on focusable elements.
 | `aria-hidden-focusable` | Excludes | (the rule's subject: the element's own value) | Does not exclude |
 | `clickable-non-interactive` | Excludes | Does not exclude | Does not exclude |
 | `empty-heading` | Excludes | Excludes | Excludes (any role already makes it possibly named) |
+| `table-headers` | Excludes | Excludes | Excludes (as on HTML) |
+| `media-captions` | Excludes | Does not exclude | Does not exclude |
 | `button-name`, `link-name`, `form-control-name` | Excludes | Excludes | Does not exclude: ignored on focusable elements (any role already makes them possibly named) |
 
 An unresolved exclusion value (for example `[hidden]="collapsed"` on an
@@ -454,6 +481,12 @@ Intentional differences from the HTML route:
   role. The HTML route skips them.
 - `aria-hidden-focusable` is not reported inside a `hidden` ancestor. The HTML
   route checks only the element's own `hidden`.
+- `media-captions` is reported on a video with `aria-hidden="true"` (on the
+  video or an ancestor) or a presentation role: captions serve people who watch
+  the video. The HTML route skips it.
+- `table-headers` counts only a table's own cells. On the HTML route a header
+  cell inside a nested table also counts for the outer table, so
+  `<table><tr><td><table><tr><th>…` is reported only on the Angular route.
 
 Limitations:
 
@@ -476,6 +509,13 @@ Limitations:
 - `form-control-name` cannot see labels in a parent component's template or
   labels supplied by directives, so a control labelled that way is reported.
   `aria-labelledby` targets are not validated, as on the HTML route.
+- `table-headers` does not check header visibility, `scope` or whether a table
+  is a layout table, as on the HTML route. Content that this template cannot
+  see may add headers but is never counted as data, so a table whose rows are
+  all projected or rendered by components is not reported.
+- `media-captions` checks only that a caption track is declared. It does not
+  load or validate the track file, and a track inside a custom element counts
+  as possibly present.
 - Presence is not quality: `[alt]="null"` renders `alt="null"` and passes,
   as any static `alt` value does on the HTML route.
 - Notices are stored in the scan snapshot. The sidebar shows the `reason`,

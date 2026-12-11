@@ -76,6 +76,8 @@ const DOM_PROPERTIES: ReadonlyMap<string, { readonly kind: ReflectionKind; reado
   ["href", { kind: "url", tags: new Set(["a", "area"]) }],
   // HTMLLabelElement.htmlFor reflects `for` (HTMLOutputElement.htmlFor is a token list and is not modelled).
   ["htmlFor", { kind: "string", tags: new Set(["label"]) }],
+  // HTMLTrackElement.kind sets the `kind` attribute to the given string (the getter is limited to known values).
+  ["kind", { kind: "string", tags: new Set(["track"]) }],
 ]);
 /** Angular binds these attribute-style names to the DOM property (DomElementSchemaRegistry `_ATTR_TO_PROP`). */
 const PROPERTY_ALIASES: ReadonlyMap<string, string> = new Map([["tabindex", "tabIndex"], ["for", "htmlFor"]]);

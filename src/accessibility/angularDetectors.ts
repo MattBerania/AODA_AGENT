@@ -11,7 +11,8 @@ import {
   and, ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage,
   createIssueCollector, EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, FORM_CONTROL_NAME_MESSAGE, IFRAME_NAME_MESSAGE,
   iframeLacksName, IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue,
-  isFocusable, isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl, LINK_NAME_MESSAGE, NAMING_ATTRIBUTES,
+  isFocusable, isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl, isCaptionsKind, LINK_NAME_MESSAGE,
+  MEDIA_CAPTIONS_MESSAGE, NAMING_ATTRIBUTES, tableLacksHeaders, TABLE_HEADERS_MESSAGE,
   NON_CONTENT_TAGS, not, or,
   parseTabIndex, positiveTabIndexMessage, toSourceRange, type Tri,
 } from "./detectorCore";
@@ -192,11 +193,11 @@ function stepDescription({ label, expression }: ControlFlowStep): string {
  * render zero times, so it can only make a name possible, never certain.
  * `ng-container` alone does not affect rendering.
  */
-function rendered(relativeSteps: readonly ControlFlowStep[], content: Fact, parent: Element): Fact {
+function rendered(relativeSteps: readonly ControlFlowStep[], content: Fact, parent: Element, noun = "conditional content"): Fact {
   if (content.value === false) return content;
   const step = relativeSteps.find(({ kind }) => kind !== "container");
   if (!step) return content;
-  return combine(and, [contentCause(parent, "conditional-content", step.span, `conditional content (${stepDescription(step)})`), content]);
+  return combine(and, [contentCause(parent, "conditional-content", step.span, `${noun} (${stepDescription(step)})`), content]);
 }
 
 /** `hidden`, `aria-hidden="true"` or (for images) a presentation role on this node only; ancestors are traversed separately. */
@@ -248,6 +249,13 @@ function contentMayName(element: Element, context: RuleContext, ignored?: Elemen
       facts.push(rendered(steps, textMayName(child, element, context.template), element));
     }
   }
+  facts.push(...insertedContent(element, context));
+  return combine(or, facts);
+}
+
+/** `<ng-content>` slots and `ng-container` outlets directly inside an element: content this template cannot see. */
+function insertedContent(element: Element, context: RuleContext): Fact[] {
+  const facts: Fact[] = [];
   for (const slot of context.slots.get(element) ?? []) {
     const selector = slot.selector === "*" ? "" : ` select="${truncate(slot.selector, 40)}"`;
     facts.push(contentCause(element, "projected-content", slot.span, `content projected into <ng-content${selector}>`));
@@ -255,7 +263,7 @@ function contentMayName(element: Element, context: RuleContext, ignored?: Elemen
   for (const outlet of context.outlets.get(element) ?? []) {
     facts.push(contentCause(element, "outlet-content", outlet.span, "content rendered into <ng-container> by a directive"));
   }
-  return combine(or, facts);
+  return facts;
 }
 
 /** A descendant's contribution to its ancestor's name from content, in the HTML route's order. */
@@ -422,6 +430,102 @@ function buttonLabelled(button: Element, details: AngularElementInfo, context: R
   return combine(or, facts);
 }
 
+interface ScopedElement {
+  readonly element: Element;
+  /** Set when the element is projected into a custom element's content, which may or may not render it. */
+  readonly host?: Element;
+}
+
+/**
+ * The rendered elements inside `root`, not entering nested `stopAt` elements
+ * (which own their content). `inserted` lists sources this template cannot
+ * see: `<ng-content>`, `ng-container` outlets, `[innerHTML]` and custom
+ * elements, whose components render their own content.
+ */
+function subtree(root: Element, context: RuleContext, stopAt?: string): { elements: ScopedElement[]; inserted: Fact[] } {
+  const elements: ScopedElement[] = [];
+  const inserted: Fact[] = [];
+  const visit = (parent: Element, host: Element | undefined) => {
+    if (!host) {
+      inserted.push(...insertedContent(parent, context));
+      for (const binding of info(parent, context.template).bindings) {
+        if (binding.kind === "property" && (binding.name === "innerHTML" || binding.name === "innerHtml")) {
+          inserted.push(fact("unknown", [{ element: parent, attribute: binding.name, reason: "expression", span: binding.span }]));
+        }
+      }
+    }
+    for (const child of parent.childNodes) {
+      if (!("tagName" in child) || (stopAt !== undefined && child.namespaceURI === HTML && child.tagName === stopAt)) continue;
+      const custom = child.namespaceURI === HTML && child.tagName.includes("-");
+      if (custom && !host) {
+        inserted.push(contentCause(child, "component-content", spanOf(child.sourceCodeLocation!.startTag!), `the content of <${child.tagName}>`));
+      }
+      elements.push(host ? { element: child, host } : { element: child });
+      visit(child, host ?? (custom ? child : undefined));
+    }
+  };
+  visit(root, undefined);
+  return { elements, inserted };
+}
+
+const hostCause = (element: Element, host: Element, noun: string) =>
+  contentCause(element, "component-content", spanOf(host.sourceCodeLocation!.startTag!), `${noun} projected into <${host.tagName}>`);
+
+/**
+ * table-headers, HTML `hasDescendantTag(table, "td") && !hasDescendantTag(table, "th")`.
+ * Cells belong to the nearest table; nested tables are checked on their own.
+ * A data cell counts as data whenever it renders (in a branch or a loop it
+ * still renders inside this table), unless it sits in a reusable fragment or
+ * is projected into a component, which may render it elsewhere or not at all.
+ * A header cell covers a data cell only when it renders whenever that data
+ * cell does: it has no control flow the data cell does not share. A header in
+ * a mutually exclusive branch never covers it; a conditional, repeated or
+ * fragment header leaves it undecided. Content this template cannot see may
+ * supply headers but is not counted as data.
+ */
+function tableLacksHeadersFact(table: Element, details: AngularElementInfo, context: RuleContext): Fact {
+  const { elements, inserted } = subtree(table, context, "table");
+  const cells = (tagName: string) => elements.filter(({ element }) => element.namespaceURI === HTML && element.tagName === tagName);
+  const headers = cells("th");
+  const depth = details.controlFlow.length;
+  return combine(or, cells("td").map(({ element: cell, host }) => {
+    const cellFlow = info(cell, context.template).controlFlow;
+    const fragment = cellFlow.slice(depth).find(({ kind }) => kind === "fragment");
+    const isData = host ? hostCause(cell, host, "data cells")
+      : fragment ? contentCause(cell, "conditional-content", fragment.span, `a data cell in a template fragment (${stepDescription(fragment)})`)
+      : fact(true);
+    const covered = combine(or, [...inserted, ...headers.map(({ element: header, host: headerHost }) => {
+      if (headerHost) return hostCause(header, headerHost, "header cells");
+      const { exclusive, onlyA: headerOnly } = divergence(info(header, context.template).controlFlow, cellFlow);
+      if (exclusive) return fact(false);
+      const step = headerOnly.find(({ kind }) => kind !== "container");
+      if (!step) return fact(true);
+      const noun = step.kind === "fragment" ? "a header cell in a template fragment" : "a conditional header cell";
+      return contentCause(header, "conditional-content", step.span, `${noun} (${stepDescription(step)})`);
+    })]);
+    return fact(tableLacksHeaders(isData.value, covered.value), [...isData.causes, ...covered.causes]);
+  }));
+}
+
+/**
+ * media-captions, HTML `hasCaptionsTrack`: a descendant `track` whose resolved
+ * `kind` is `captions`. A track under control flow the video does not share,
+ * or projected into a component, may not render; content this template cannot
+ * see may supply a track.
+ */
+function videoHasCaptions(video: Element, details: AngularElementInfo, context: RuleContext): Fact {
+  const { elements, inserted } = subtree(video, context);
+  const depth = details.controlFlow.length;
+  const tracks = elements.filter(({ element }) => element.namespaceURI === HTML && element.tagName === "track")
+    .map(({ element: track, host }) => {
+      const trackDetails = info(track, context.template);
+      const captions = valueIs(track, trackDetails, "kind", isCaptionsKind);
+      if (host) return combine(and, [hostCause(track, host, "a caption track"), captions]);
+      return rendered(trackDetails.controlFlow.slice(depth), captions, video, "a conditional caption track");
+    });
+  return combine(or, [...tracks, ...inserted]);
+}
+
 interface AngularRule {
   readonly id: string;
   /**
@@ -489,6 +593,22 @@ const RULES: readonly AngularRule[] = [
     applies: (element) => /^h[1-6]$/.test(element.tagName),
     violates: (heading, details, context) => negate(mayHaveName(heading, details, context)),
     message: (heading) => emptyHeadingMessage(heading.tagName),
+  },
+  {
+    id: "table-headers",
+    // A hidden table is not rendered; an aria-hidden or presentation table is not exposed as a data table (as on HTML).
+    exclusion: ALL,
+    applies: (element) => element.tagName === "table",
+    violates: (table, details, context) => tableLacksHeadersFact(table, details, context),
+    message: () => TABLE_HEADERS_MESSAGE,
+  },
+  {
+    id: "media-captions",
+    // Captions serve people who watch the video, whether or not it is exposed to assistive technology or has a role.
+    exclusion: HIDDEN_ONLY,
+    applies: (element) => element.tagName === "video",
+    violates: (video, details, context) => negate(videoHasCaptions(video, details, context)),
+    message: () => MEDIA_CAPTIONS_MESSAGE,
   },
   {
     id: "image-text-alternative",
