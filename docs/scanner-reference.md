@@ -138,6 +138,37 @@ problem was solved: a change that moves the construct outside a detector's
 supported scope (for example adding a `role` to an unnamed button) also clears
 it and is reported as verified.
 
+### Angular finding verification (scanner side; not yet used by the extension)
+
+`verifyAngularFinding(source, fileUri, documentVersion, request, options)` in
+`src/accessibility/findingVerification.ts` decides whether one applied edit
+fixed one Angular finding. `request` holds the finding as reported (`issue`,
+`originalText`, the version it was reported for), the applied edit (the
+`ProposedFix` fields) and the version at which the edit was confirmed. The
+function rebuilds the version the edit was made against and checks that it
+reports exactly this finding. It then selects the edited element structurally:
+- an edit of the finding's own range must keep the element's position, tag and
+  original end tag, with any inserted elements inside it;
+- an edit of the whole element must produce exactly one element spanning the
+  replacement.
+
+The scan's own rule evaluation, with the whole template as context, then gives
+the result:
+
+| Status | Meaning |
+| --- | --- |
+| `resolved` | The rule applies, the element is not definitely excluded, no conservative shortcut definitely applies, and the violation is decided false. `reviewFlags: ["decorative-image"]` when an image's `alt` is present but empty or of unknown value. |
+| `remains` | The rule still reports the element (`issue` is the current finding). |
+| `undecided` | The verdict, or another element's runtime value that may change it (a dynamic id, a stylesheet), is undecided (`notice`). |
+| `out-of-scope` | `not-applicable` (for example a clickable `div` replaced by a `button`), `excluded` (`hidden`, `aria-hidden`, a presentation role), or `conservative` (a shortcut such as any `role` on a button). |
+| `ambiguous`, `not-found` | The edit does not correspond to one element, or removed it. |
+| `stale`, `mismatch` | The document changed after confirmation, or the finding, edit and source disagree. |
+| `unavailable`, `unsupported` | The edited template cannot be analyzed, or the document is not an Angular template (HTML and Razor are unchanged). |
+
+Only `resolved` is a verified fix. It does not establish WCAG conformance, and
+a `decorative-image` flag still needs a person to confirm that the image
+conveys no information.
+
 ## Angular template routing
 
 Angular template scanning follows the

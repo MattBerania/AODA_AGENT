@@ -1847,3 +1847,217 @@ test('form-control-name label index: every association path is kept, deduplicate
     assert.deepEqual(forRule(source, rule), { findings, notices }, source);
   }
 });
+
+// ---- Fix verification (Phase 5 S3) ----
+const { verifyAngularFinding } = require('../dist/accessibility/findingVerification.js');
+const { evaluateAngularTemplate, evaluateAngularTarget, ANGULAR_RULE_IDS } = require('../dist/accessibility/angularDetectors.js');
+const { parseAngularTemplate, createLineMap } = require('../dist/accessibility/angular.js');
+
+const spanAt = (source, text) => {
+  const start = source.indexOf(text);
+  assert.ok(start >= 0, text);
+  return { start, end: start + text.length };
+};
+
+/**
+ * Apply `replacement` over the `nth` finding of `ruleId` in `before` (or over `target`, an offset span such as
+ * the whole element), exactly as the fix workflow does, and verify it at the confirmed version.
+ */
+function verifyFix(before, ruleId, replacement, { target, nth = 0, request: adjust = (request) => request, version = 2, options } = {}) {
+  const issue = scan(before).issues.filter((finding) => finding.ruleId === ruleId)[nth];
+  assert.ok(issue, `${ruleId} finding in ${before}`);
+  const findingSpan = {
+    start: offset(before, issue.range.startLine, issue.range.startCharacter),
+    end: offset(before, issue.range.endLine, issue.range.endCharacter),
+  };
+  const span = target ?? findingSpan;
+  const map = createLineMap(before);
+  const [from, to] = [map(span.start), map(span.end)];
+  const after = before.slice(0, span.start) + replacement + before.slice(span.end);
+  const request = adjust({
+    finding: { issue, originalText: before.slice(findingSpan.start, findingSpan.end), documentVersion: 1 },
+    edit: {
+      issueId: issue.id, fileUri, documentVersion: 1, replacementText: replacement, originalText: before.slice(span.start, span.end),
+      range: { startLine: from.line, startCharacter: from.character, endLine: to.line, endCharacter: to.character },
+    },
+    confirmedVersion: 2,
+  });
+  const result = verifyAngularFinding(after, fileUri, version, request, options ?? { template, angularCompiler: ready });
+  return { result, after, issue };
+}
+
+test('fix verification: genuine fixes are resolved by rule evaluation, including cross-element rules', () => {
+  const cases = [
+    // [rule, before, replacement, target text (whole element) or undefined (the finding's range)]
+    ['image-text-alternative', '<img src="a.png">', '<img src="a.png" alt="Logo">'],
+    ['button-name', '<button type="button"></button>', '<button type="button" aria-label="Save">'],
+    ['clickable-non-interactive', '<div (click)="open()">Open</div>', '<div (click)="open()" tabindex="0" role="button">'],
+    ['inline-text-contrast', '<p style="background-color:#fff;color:#999999">Text</p>', '#595959'],
+    ['inline-text-contrast', '<p [style.color]="\'#999999\'" style="background-color:#fff">Text</p>', '#595959'],
+    // duplicate-id and heading-order are decided against the other elements of the edited template.
+    ['duplicate-id', '<div id="a"></div>\n<span id="a"></span>', '<span id="b">'],
+    ['heading-order', '<h1>A</h1>\n<h3>B</h3>', '<h2>B</h2>', '<h3>B</h3>'],
+    // A start tag with inserted children keeps its original end tag, so it is still the original table.
+    ['table-headers', '<table class="totals"><tr><td>1</td></tr></table>', '<table class="totals"><thead><tr><th>Item</th></tr></thead>'],
+    // An exclusion that only may apply does not matter once the violation is decided false.
+    ['image-text-alternative', '<img src="a.png">', '<img src="a.png" alt="Logo" [hidden]="collapsed">'],
+  ];
+  for (const [ruleId, before, replacement, whole] of cases) {
+    const { result, after } = verifyFix(before, ruleId, replacement, whole ? { target: spanAt(before, whole) } : {});
+    assert.equal(result.status, 'resolved', `${ruleId}: ${after}\n${result.detail}`);
+    assert.deepEqual(result.reviewFlags, [], after);
+    assert.equal(result.documentVersion, 2);
+    assert.ok(!scan(after).issues.some((finding) => finding.ruleId === ruleId), after);
+  }
+  // Verified per finding: an unrelated undecided check leaves the template partial, not the fix unverified.
+  const { result, after } = verifyFix('<img src="a.png">\n<img [attr.alt]="caption">', 'image-text-alternative', '<img src="a.png" alt="Logo">');
+  assert.equal(scan(after).status, 'partial');
+  assert.equal(result.status, 'resolved');
+});
+
+test('fix verification: an empty or possibly empty alt satisfies the check but is flagged for decorative review', () => {
+  for (const [replacement, flags] of [
+    ['<img src="a.png" alt="">', ['decorative-image']],
+    ['<img src="a.png" alt="  ">', ['decorative-image']],
+    ['<img src="a.png" [alt]="caption">', ['decorative-image']],
+    ['<img src="a.png" [attr.alt]="\'\'">', ['decorative-image']],
+    ['<img src="a.png" alt="Logo">', []],
+    ['<img src="a.png" aria-label="Logo">', []],
+  ]) {
+    const { result } = verifyFix('<img src="a.png">', 'image-text-alternative', replacement);
+    assert.equal(result.status, 'resolved', replacement);
+    assert.deepEqual(result.reviewFlags, flags, replacement);
+  }
+});
+
+test('fix verification: remaining violations and undecidable checks are never resolved', () => {
+  let { result, after } = verifyFix('<p style="background-color:#fff;color:#999999">Text</p>', 'inline-text-contrast', '#aaaaaa');
+  assert.equal(result.status, 'remains');
+  assert.equal(text(after, result.issue.range), '#aaaaaa');
+  assert.deepEqual(result.issue, scan(after).issues[0]);
+  // A static alt does not override the binding that removes it.
+  ({ result } = verifyFix('<img src="a.png" [attr.alt]="null">', 'image-text-alternative', '<img src="a.png" alt="Logo" [attr.alt]="null">'));
+  assert.equal(result.status, 'remains');
+  // The new id duplicates another element.
+  ({ result } = verifyFix('<div id="a"></div><div id="b"></div><span id="a"></span>', 'duplicate-id', '<span id="b">'));
+  assert.equal(result.status, 'remains');
+
+  ({ result, after } = verifyFix('<img src="a.png">', 'image-text-alternative', '<img src="a.png" [attr.alt]="caption">'));
+  assert.equal(result.status, 'undecided');
+  assert.deepEqual(result.notice, scan(after).notices[0]);
+  // A dynamic id may collide with the new id. The scan's consolidated notice sits on the <p>, not on the
+  // edited <span>, so the absence of a notice there must not count as a fix.
+  ({ result, after } = verifyFix('<p [id]="sectionId"></p>\n<div id="a"></div>\n<span id="a"></span>', 'duplicate-id', '<span id="b">'));
+  assert.equal(result.status, 'undecided');
+  assert.match(result.notice.message, /^Duplicate Element ID fix not confirmed: depends on the runtime value of \[id\]="sectionId" on <p>\.$/);
+  assert.deepEqual(scan(after).notices.map(({ range }) => range.startLine), [0]);
+});
+
+test('fix verification: scope changes are out of scope, never resolved', () => {
+  const cases = [
+    // [rule, before, replacement, target text or undefined, expected scope]
+    // Any role makes a button "possibly named", so this button is still unnamed but no longer checked.
+    ['button-name', '<button type="button"></button>', '<button type="button" role="presentation">', undefined, 'conservative'],
+    ['image-text-alternative', '<img src="a.png">', '<img src="a.png" hidden>', undefined, 'excluded'],
+    ['image-text-alternative', '<img src="a.png">', '<img src="a.png" aria-hidden="true">', undefined, 'excluded'],
+    ['link-name', '<a href="/help"></a>', '<a>', undefined, 'conservative'],
+    ['form-control-name', '<input type="text">', '<input type="hidden">', undefined, 'conservative'],
+    ['inline-text-contrast', '<p style="background-color:#fff;color:#999999">Text</p>', 'red', undefined, 'conservative'],
+    // The complete element replaced by a button: the clickable-div rule no longer applies, so the original
+    // finding is not verified as fixed (the button is subject to button-name instead).
+    ['clickable-non-interactive', '<div (click)="open()">Open</div>', '<button type="button" (click)="open()">Open</button>',
+      '<div (click)="open()">Open</div>', 'not-applicable'],
+    ['table-headers', '<table><tr><td>1</td></tr></table>', '<table><tr><th>1</th></tr></table>', '<table><tr><td>1</td></tr></table>', 'conservative'],
+  ];
+  for (const [ruleId, before, replacement, whole, scope] of cases) {
+    const { result, after } = verifyFix(before, ruleId, replacement, whole ? { target: spanAt(before, whole) } : {});
+    assert.deepEqual([result.status, result.scope], ['out-of-scope', scope], `${ruleId}: ${after}\n${result.detail}`);
+    // The scan reports nothing, which is exactly why a missing finding is not proof of a fix.
+    assert.ok(!scan(after).issues.some((finding) => finding.ruleId === ruleId), after);
+  }
+  const { result } = verifyFix('<div (click)="open()">Open</div>', 'clickable-non-interactive',
+    '<button type="button" (click)="open()">Open</button>', { target: spanAt('<div (click)="open()">Open</div>', '<div (click)="open()">Open</div>') });
+  assert.equal(result.detail, 'Keyboard-Inaccessible Click Handler does not apply to the <button> that replaced the <div>, so the original finding is not verified as fixed.');
+});
+
+test('fix verification: a replacement containing an element with the same tag is not the original element', () => {
+  const table = '<table class="totals"><tr><td>1</td></tr></table>';
+  for (const [before, ruleId, replacement, whole, status] of [
+    // A new table at the same position closes before the original content; the original table follows it.
+    [table, 'table-headers', '<table class="new"><tr><th>H</th></tr></table><table class="totals">', undefined, 'ambiguous'],
+    // Leading whitespace moves the start tag away from the original position.
+    [table, 'table-headers', '\n<table class="totals"><thead><tr><th>Item</th></tr></thead>', undefined, 'ambiguous'],
+    // A sibling inserted before the start tag: an <img> still starts at the position, but not the original one.
+    ['<p><img src="a.png"></p>', 'image-text-alternative', '<img src="b.png" alt="B"><img src="a.png">', undefined, 'ambiguous'],
+    // A start-tag edit that also inserts a sibling after the start tag's element.
+    ['<span id="a"></span><div id="a"></div>', 'duplicate-id', '<div id="b"></div><div id="a">', undefined, 'ambiguous'],
+    // A whole element replaced by two elements, or removed.
+    ['<img src="a.png">', 'image-text-alternative', '<img src="a.png" alt="A"><img src="c.png">', '<img src="a.png">', 'ambiguous'],
+    ['<p>x</p><img src="a.png">', 'image-text-alternative', 'Logo', '<img src="a.png">', 'not-found'],
+  ]) {
+    const { result, after } = verifyFix(before, ruleId, replacement, whole ? { target: spanAt(before, whole) } : {});
+    assert.equal(result.status, status, `${after}\n${result.detail}`);
+  }
+  // An edit range that is neither the finding's range nor its whole element: the start tag plus a child's start tag.
+  let { result } = verifyFix('<button type="button"><span></span></button>', 'button-name', '<button type="button" aria-label="Save"><span>',
+    { target: { start: 0, end: '<button type="button"><span>'.length } });
+  assert.equal(result.status, 'ambiguous');
+  assert.equal(result.detail, "The edit covers neither the finding's range nor its whole element.");
+  // The edited template no longer parses: a start tag changed without its end tag.
+  ({ result } = verifyFix('<h1>A</h1>\n<h3>B</h3>', 'heading-order', '<h2>'));
+  assert.equal(result.status, 'unavailable');
+  assert.match(result.detail, /^The edited template does not parse \(line 2, column 6: Unexpected closing tag "h3"/);
+});
+
+test('fix verification: stale versions and mismatched source or edit context are rejected', () => {
+  const before = '<img src="a.png">';
+  const fix = '<img src="a.png" alt="Logo">';
+  const status = (options) => verifyFix(before, 'image-text-alternative', fix, options).result;
+  assert.equal(status({ version: 3 }).status, 'stale');
+  assert.equal(status({ version: 3 }).detail, 'The document is at version 3, but the edit was confirmed at version 2.');
+  // Confirmed at the version the edit was made against (the document is still at that version).
+  const confirmedEarly = (request) => ({ ...request, confirmedVersion: 1 });
+  for (const [adjust, detail] of [
+    [(request) => ({ ...request, edit: { ...request.edit, documentVersion: 0 } }), /made against version 0, not version 1/],
+    [(request) => ({ ...request, edit: { ...request.edit, issueId: 'other' } }), /different finding/],
+    [(request) => ({ ...request, edit: { ...request.edit, fileUri: 'file:///other.component.html' } }), /different files/],
+    [confirmedEarly, /cannot be confirmed at or before/],
+    [(request) => ({ ...request, edit: { ...request.edit, replacementText: '<img src="a.png" alt="Other">' } }), /does not contain the applied replacement/],
+    [(request) => ({ ...request, edit: { ...request.edit, originalText: '<img src="b.png">' } }), /finding's source text is not at its range/],
+    [(request) => ({ ...request, finding: { ...request.finding, originalText: '<img>' } }), /finding's source text is not at its range/],
+    [(request) => ({ ...request, finding: { ...request.finding, issue: { ...request.finding.issue, ruleId: 'button-name' } } }),
+      /version before the edit does not report this finding/],
+    [(request) => ({ ...request, finding: { ...request.finding, issue: { ...request.finding.issue, ruleId: 'landmark-main' } } }),
+      /landmark-main is not checked on Angular templates/],
+  ]) {
+    const result = status({ request: adjust, version: adjust === confirmedEarly ? 1 : 2 });
+    assert.equal(result.status, 'mismatch', String(detail));
+    assert.match(result.detail, detail);
+  }
+  // HTML and Razor keep their existing verification; the parser must be ready.
+  assert.equal(status({ options: { template: { kind: 'html' } } }).status, 'unsupported');
+  assert.equal(status({ options: { template, angularCompiler: { status: 'loading' } } }).status, 'unavailable');
+});
+
+test('fix verification uses the same evaluation as the scan for every fixture element and rule', () => {
+  const { readdirSync, readFileSync, statSync } = require('node:fs');
+  const { join } = require('node:path');
+  const walk = (dir) => readdirSync(dir).flatMap((name) => statSync(join(dir, name)).isDirectory() ? walk(join(dir, name)) : [join(dir, name)]);
+  let compared = 0;
+  for (const file of walk(join(__dirname, 'fixtures', 'angular')).filter((path) => path.endsWith('.html'))) {
+    const parsed = parseAngularTemplate(ready.compiler, readFileSync(file, 'utf8'), fileUri);
+    if (parsed.status !== 'parsed') continue;
+    const decisions = evaluateAngularTemplate(parsed.template);
+    for (const element of parsed.template.elements) {
+      for (const ruleId of ANGULAR_RULE_IDS) {
+        const decision = decisions.find((candidate) => candidate.element === element && candidate.ruleId === ruleId);
+        const { kind } = evaluateAngularTarget(parsed.template, ruleId, element);
+        // A finding is exactly a violation; a notice is always undecided.
+        assert.equal(kind === 'violation', decision?.verdict === true, `${file} ${ruleId} <${element.tagName}>`);
+        if (decision?.verdict === 'unknown') assert.equal(kind, 'undecided', `${file} ${ruleId} <${element.tagName}>`);
+        compared++;
+      }
+    }
+  }
+  assert.ok(compared > 1000, String(compared));
+});

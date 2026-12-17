@@ -906,17 +906,25 @@ const hostCause = (element: Element, host: Element, noun: string) =>
  * fragment header leaves it undecided. Content this template cannot see may
  * supply headers but is not counted as data.
  */
-function tableLacksHeadersFact(table: Element, details: AngularElementInfo, context: RuleContext): Fact {
+/** A table's data cells, each with whether it counts as data, and its header cells. */
+function dataCells(table: Element, details: AngularElementInfo, context: RuleContext) {
   const { elements, inserted } = subtree(table, context, "table");
   const cells = (tagName: string) => elements.filter(({ element }) => element.namespaceURI === HTML && element.tagName === tagName);
-  const headers = cells("th");
   const depth = details.controlFlow.length;
-  return combine(or, cells("td").map(({ element: cell, host }) => {
+  const data = cells("td").map(({ element: cell, host }) => {
     const cellFlow = info(cell, context.template).controlFlow;
     const fragment = cellFlow.slice(depth).find(({ kind }) => kind === "fragment");
     const isData = host ? hostCause(cell, host, "data cells")
       : fragment ? contentCause(cell, "conditional-content", fragment.span, `a data cell in a template fragment (${stepDescription(fragment)})`)
       : fact(true);
+    return { cellFlow, isData };
+  });
+  return { data, headers: cells("th"), inserted };
+}
+
+function tableLacksHeadersFact(table: Element, details: AngularElementInfo, context: RuleContext): Fact {
+  const { data, headers, inserted } = dataCells(table, details, context);
+  return combine(or, data.map(({ cellFlow, isData }) => {
     const covered = combine(or, [...inserted, ...headers.map(({ element: header, host: headerHost }) => {
       if (headerHost) return hostCause(header, headerHost, "header cells");
       const { exclusive, onlyA: headerOnly } = divergence(info(header, context.template).controlFlow, cellFlow);
@@ -1287,7 +1295,24 @@ interface AngularRule {
   readonly message: (element: Element, details: AngularElementInfo, context: RuleContext) => string;
   /** Where a definite violation is reported, when the HTML route does not use the start tag. */
   readonly location?: (element: Element, details: AngularElementInfo, context: RuleContext) => OffsetSpan;
+  /**
+   * Fix verification only; normal scans never read it. Whether a `false` verdict confirms the requirement:
+   * `false` when one of the rule's conservative shortcuts, already part of `violates`, definitely decided the
+   * verdict instead, and `unknown` when another element's runtime value may make the verdict wrong although no
+   * notice cites this element (a dynamic id, or a stylesheet). A shortcut that only may apply does not matter:
+   * a decided `false` then holds for every runtime value. Omitted when the rule has no shortcut, which means `true`.
+   */
+  readonly confirmable?: (element: Element, details: AngularElementInfo, context: RuleContext) => Fact;
+  /** What the shortcut is, for verification results. */
+  readonly shortcut?: string;
 }
+
+/** Confirmable unless the shortcut definitely applies. */
+const unlessShortcut = (shortcut: Fact) => fact(shortcut.value !== true);
+/** mayHaveName()'s shortcuts: any role, or a missing end tag, counts as a possible name. */
+const namingShortcut = (element: Element, details: AngularElementInfo) =>
+  combine(or, [presence(element, details, "role"), fact(!element.sourceCodeLocation?.endTag)]);
+const NAMING_SHORTCUT = "a role attribute, or a missing end tag, counts as a possible accessible name, so the name was not checked";
 
 const ALL = { hidden: true, ariaHidden: true, presentationRole: true } as const;
 const HIDDEN_ONLY = { hidden: true, ariaHidden: false, presentationRole: false } as const;
@@ -1339,6 +1364,8 @@ const RULES: readonly AngularRule[] = [
     applies: (element) => /^h[1-6]$/.test(element.tagName),
     violates: (heading, details, context) => negate(mayHaveName(heading, details, context)),
     message: (heading) => emptyHeadingMessage(heading.tagName),
+    confirmable: (heading, details) => unlessShortcut(namingShortcut(heading, details)),
+    shortcut: NAMING_SHORTCUT,
   },
   {
     id: "table-headers",
@@ -1347,6 +1374,9 @@ const RULES: readonly AngularRule[] = [
     applies: (element) => element.tagName === "table",
     violates: (table, details, context) => tableLacksHeadersFact(table, details, context),
     message: () => TABLE_HEADERS_MESSAGE,
+    confirmable: (table, details, context) =>
+      unlessShortcut(negate(combine(or, dataCells(table, details, context).data.map(({ isData }) => isData)))),
+    shortcut: "a table without data cells is not treated as a data table",
   },
   {
     id: "media-captions",
@@ -1372,6 +1402,11 @@ const RULES: readonly AngularRule[] = [
       return inlineContrastMessage(measured.foreground.value, measured.background, measured.ratio);
     },
     location: (paragraph, details, context) => contrastVerdict(paragraph, details, context).measured!.foreground.span,
+    // A stylesheet may override the measured colours (genuinely uncertain); colours outside the measured inline
+    // declarations leave the paragraph unchecked (a shortcut, G3).
+    confirmable: (paragraph, details, context) => combine(and, [negate(context.stylesheet()),
+      unlessShortcut(negate(contrastVerdict(paragraph, details, context).relevant))]),
+    shortcut: "the paragraph's colours are outside the inline declarations this check measures, or a stylesheet applies",
   },
   {
     id: "image-text-alternative",
@@ -1391,6 +1426,8 @@ const RULES: readonly AngularRule[] = [
     violates: (button, details, context) =>
       negate(combine(or, [buttonLabelled(button, details, context), mayHaveName(button, details, context)])),
     message: () => BUTTON_NAME_MESSAGE,
+    confirmable: (button, details) => unlessShortcut(namingShortcut(button, details)),
+    shortcut: NAMING_SHORTCUT,
   },
   {
     id: "link-name",
@@ -1399,6 +1436,9 @@ const RULES: readonly AngularRule[] = [
     violates: (anchor, details, context) =>
       combine(and, [anchorHasHref(anchor, details), negate(mayHaveName(anchor, details, context))]),
     message: () => LINK_NAME_MESSAGE,
+    confirmable: (anchor, details) =>
+      unlessShortcut(combine(or, [negate(anchorHasHref(anchor, details)), namingShortcut(anchor, details)])),
+    shortcut: "an anchor without an href is not checked as a link, and a role attribute or missing end tag counts as a possible accessible name",
   },
   {
     id: "iframe-name",
@@ -1411,6 +1451,8 @@ const RULES: readonly AngularRule[] = [
       return fact(iframeLacksName(name.value, role.value), [...name.causes, ...role.causes]);
     },
     message: () => IFRAME_NAME_MESSAGE,
+    confirmable: (iframe, details) => unlessShortcut(presence(iframe, details, "role")),
+    shortcut: "any role skips the check",
   },
   {
     id: "form-control-name",
@@ -1423,6 +1465,9 @@ const RULES: readonly AngularRule[] = [
       return combine(and, [supported, negate(formControlMayHaveName(control, details, context))]);
     },
     message: () => FORM_CONTROL_NAME_MESSAGE,
+    confirmable: (control, details) =>
+      unlessShortcut(combine(or, [negate(supportedControl(control, details)), presence(control, details, "role")])),
+    shortcut: "unsupported input types are not checked, and any role counts as a possible name",
   },
   {
     id: "heading-order",
@@ -1447,18 +1492,26 @@ const RULES: readonly AngularRule[] = [
       if (id.state !== "known") throw new Error("A duplicate-id finding requires a known id.");
       return duplicateIdMessage(id.value.trim());
     },
+    // The consolidated dynamic-id notice (F6) sits on one element, so an element without a duplicate fact of its own
+    // is confirmed only when neither its id nor any dynamic id that may render with it is unresolved.
+    confirmable: (element, details, context) => {
+      const own = resolveAngularAttribute(element, details, "id");
+      if (own.state === "unresolved") return fact("unknown", unresolvedCauses(element, "id", own));
+      if (own.state === "missing" || own.value.trim() === "") return fact(true);
+      const dynamic = context.ids().dynamic.filter((entry) => entry.element !== element &&
+        entry.element.namespaceURI === HTML && entry.element.sourceCodeLocation?.startTag !== undefined &&
+        coexistence(element, details.controlFlow, entry.element, entry.details.controlFlow).kind !== "never");
+      return dynamic.length === 0 ? fact(true)
+        : fact("unknown", dynamic.flatMap((entry) => unresolvedCauses(entry.element, "id", entry.resolution)));
+    },
   },
 ];
 
 /** Every detector that applies to Angular component templates; the 4 document-level rules do not (E9). */
 export const ANGULAR_RULE_IDS: readonly string[] = RULES.map(({ id }) => id);
 
-/**
- * Evaluate the adapted rules on every rendered element. Element-local rules
- * apply regardless of control flow: each source element is checked once,
- * whether it sits in a branch, a loop or a reusable fragment.
- */
-export function evaluateAngularTemplate(template: AngularTemplate): AngularDecision[] {
+/** Template-wide facts shared by every rule, computed lazily once per evaluation. */
+function createRuleContext(template: AngularTemplate): RuleContext {
   const byParent = <T extends { readonly parent: Element | null }>(items: readonly T[]) => {
     const map = new Map<Element | null, T[]>();
     for (const item of items) map.set(item.parent, [...map.get(item.parent) ?? [], item]);
@@ -1479,6 +1532,16 @@ export function evaluateAngularTemplate(template: AngularTemplate): AngularDecis
       .map((link) => valueIs(link, info(link, template), "rel", relLoadsStylesheet))])),
     contrastStylesheet: lazy(() => contrastStylesheetNotice(context)),
   };
+  return context;
+}
+
+/**
+ * Evaluate the adapted rules on every rendered element. Element-local rules
+ * apply regardless of control flow: each source element is checked once,
+ * whether it sits in a branch, a loop or a reusable fragment.
+ */
+export function evaluateAngularTemplate(template: AngularTemplate): AngularDecision[] {
+  const context = createRuleContext(template);
   const decisions: AngularDecision[] = [];
   for (const element of template.elements) {
     if (element.namespaceURI !== HTML || !element.sourceCodeLocation?.startTag) continue;
@@ -1500,10 +1563,58 @@ export function evaluateAngularTemplate(template: AngularTemplate): AngularDecis
   return decisions;
 }
 
-function describe(source: string, decision: AngularDecision, cause: DecisionCause): string {
+/** One rule's judgement of one element, step by step, for fix verification. */
+export type AngularTargetEvaluation =
+  /** The rule does not apply to this element (another tag, or no click handler). */
+  | { readonly kind: "not-applicable" }
+  /** A definite violation: the scan reports a finding here. */
+  | { readonly kind: "violation" }
+  /** The rule's exclusion (hidden, aria-hidden or a presentation role) removes the element. */
+  | { readonly kind: "excluded" }
+  /** A conservative shortcut, not the requirement, decided the verdict. */
+  | { readonly kind: "conservative"; readonly shortcut: string }
+  /** The verdict, or another element's runtime value that may change it, is undecided. */
+  | { readonly kind: "undecided"; readonly causes: readonly DecisionCause[] }
+  /** Applies, is not definitely excluded, no shortcut definitely applies, and the violation is decided false. */
+  | { readonly kind: "satisfied" };
+
+/**
+ * The same steps as evaluateAngularTemplate() for one rule and element, with the
+ * whole template as context (so duplicate-id and heading-order compare with the
+ * other elements), followed by the rule's `confirmable` fact. A `violation` here
+ * is exactly a finding in the scan.
+ */
+export function evaluateAngularTarget(template: AngularTemplate, ruleId: string, element: Element): AngularTargetEvaluation {
+  const rule = RULES.find(({ id }) => id === ruleId);
+  if (!rule) throw new Error(`${ruleId} is not checked on Angular templates.`);
+  if (element.namespaceURI !== HTML || !element.sourceCodeLocation?.startTag) return { kind: "not-applicable" };
+  const details = info(element, template);
+  if (!rule.applies(element, details)) return { kind: "not-applicable" };
+  const context = createRuleContext(template);
+  const exclusion = excluded(element, template, rule.exclusion);
+  const verdict = combine(and, [negate(exclusion), rule.violates(element, details, context)]);
+  if (verdict.value === true) return { kind: "violation" };
+  if (verdict.value === "unknown") return { kind: "undecided", causes: verdict.causes };
+  if (exclusion.value === true) return { kind: "excluded" };
+  const confirmable = rule.confirmable?.(element, details, context) ?? fact(true);
+  if (confirmable.value === false) return { kind: "conservative", shortcut: rule.shortcut! };
+  // An exclusion or shortcut that only may apply does not matter here: a decided `false` holds for every runtime value.
+  return confirmable.value === true ? { kind: "satisfied" } : { kind: "undecided", causes: confirmable.causes };
+}
+
+function describe(source: string, element: Element, cause: DecisionCause): string {
   if (cause.description !== undefined) return cause.description;
   const shown = truncate(source.slice(cause.span.start, cause.span.end).replace(/\s+/g, " ").trim(), 60);
-  return `the runtime value of ${shown}${cause.element === decision.element ? "" : ` on <${cause.element.tagName}>`}`;
+  return `the runtime value of ${shown}${cause.element === element ? "" : ` on <${cause.element.tagName}>`}`;
+}
+
+/** "X and N more", citing each source once, in source order. */
+export function describeCauses(source: string, element: Element, causes: readonly DecisionCause[]): string {
+  // The same source can block a verdict more than once; cite it once.
+  const unique = [...new Map(causes.map((cause) => [cause.span.start, cause])).values()]
+    .sort((a, b) => a.span.start - b.span.start);
+  const [first, ...others] = unique.map((cause) => describe(source, element, cause));
+  return `${first}${others.length ? ` and ${others.length} more` : ""}`;
 }
 
 /** Findings for definite violations and one located notice for each undecided rule on an element. */
@@ -1511,10 +1622,13 @@ export function analyzeAngularTemplate(source: string, fileUri: string, template
   readonly issues: AccessibilityIssue[];
   readonly notices: CoverageNotice[];
   readonly decisions: AngularDecision[];
+  /** The notice each undecided decision produced. */
+  readonly noticeFor: ReadonlyMap<AngularDecision, CoverageNotice>;
 } {
   const decisions = evaluateAngularTemplate(template);
   const collector = createIssueCollector(fileUri);
   const notices: CoverageNotice[] = [];
+  const noticeFor = new Map<AngularDecision, CoverageNotice>();
   const position = createLineMap(source);
   const locate = ({ start, end }: OffsetSpan): MarkupLocation => {
     const from = position(start);
@@ -1533,16 +1647,13 @@ export function analyzeAngularTemplate(source: string, fileUri: string, template
     const rule = getRule(decision.ruleId);
     if (!rule) throw new Error(`Missing ${decision.ruleId} rule metadata`);
     if (decision.causes.length === 0) throw new Error(`Undecided ${decision.ruleId} verdict has no cause`);
-    // The same source can block a verdict more than once; cite it once.
-    const causes = [...new Map(decision.causes.map((cause) => [cause.span.start, cause])).values()]
-      .sort((a, b) => a.span.start - b.span.start);
-    const [first, ...others] = causes.map((cause) => describe(source, decision, cause));
-    const more = others.length ? ` and ${others.length} more` : "";
-    notices.push({
-      message: `${rule.title} not checked: depends on ${first}${more}.`,
+    const notice: CoverageNotice = {
+      message: `${rule.title} not checked: depends on ${describeCauses(source, decision.element, decision.causes)}.`,
       // Where the finding would have been.
       range: toSourceRange(startTag),
-    });
+    };
+    notices.push(notice);
+    noticeFor.set(decision, notice);
   }
-  return { issues: collector.sorted(), notices, decisions };
+  return { issues: collector.sorted(), notices, decisions, noticeFor };
 }

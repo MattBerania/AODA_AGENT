@@ -93,3 +93,53 @@ export interface ScanOptions {
   /** Required to parse Angular templates. When absent, Angular templates are skipped. */
   readonly angularCompiler?: AngularCompilerState;
 }
+
+/**
+ * What a fix verification needs: the finding as reported, the edit exactly as
+ * applied, and the version at which the applied edit was confirmed. Matches
+ * `IssueContext` and `ProposedFix`, so the fix workflow can pass them unchanged.
+ */
+export interface FindingVerificationRequest {
+  readonly finding: {
+    readonly issue: AccessibilityIssue;
+    /** The source text the finding's range covered when it was reported. */
+    readonly originalText: string;
+    /** The document version the finding was reported for. */
+    readonly documentVersion: number;
+  };
+  /** The applied edit. Its range and `originalText` refer to the version the edit was made against. */
+  readonly edit: Pick<ProposedFix, "issueId" | "fileUri" | "range" | "originalText" | "replacementText" | "documentVersion">;
+  /** The document version at which the buffer was confirmed to contain the edit. */
+  readonly confirmedVersion: number;
+}
+
+/** Something a developer should review even though the check passes. */
+export type FindingReviewFlag =
+  /** The image now has an empty (or possibly empty) `alt`: the check treats it as decorative, which it cannot confirm. */
+  | "decorative-image";
+
+/**
+ * Whether an applied edit fixed one finding. Only `resolved` means the rule
+ * evaluated the edited element and the finding's condition no longer holds;
+ * every other status is not a verified fix.
+ */
+export type FindingVerification = { readonly documentVersion: number; readonly detail: string } & (
+  /**
+   * The rule applies to the edited element, the element is not definitely excluded, no conservative shortcut
+   * definitely applies, and the violation is decided false for every runtime value the check considers.
+   */
+  | { readonly status: "resolved"; readonly reviewFlags: readonly FindingReviewFlag[] }
+  /** The rule still reports this element; `issue` is the current finding. */
+  | { readonly status: "remains"; readonly issue: AccessibilityIssue }
+  /** The rule's verdict, or another element's runtime value that may change it (a dynamic id, a stylesheet), is undecided. */
+  | { readonly status: "undecided"; readonly notice: CoverageNotice }
+  /** The edited element is outside the rule: it no longer applies, is excluded, or a conservative shortcut applies. */
+  | { readonly status: "out-of-scope"; readonly scope: "not-applicable" | "excluded" | "conservative" }
+  /**
+   * `ambiguous`: the edit does not correspond to one element. `not-found`: the element was removed.
+   * `stale`: the document changed after the edit was confirmed. `mismatch`: the finding, the edit and the
+   * source do not agree. `unavailable`: the edited template cannot be analyzed. `unsupported`: not an
+   * Angular template (HTML and Razor verification is unchanged).
+   */
+  | { readonly status: "ambiguous" | "not-found" | "stale" | "mismatch" | "unavailable" | "unsupported" }
+);
