@@ -112,19 +112,28 @@ export function registerRepositoryScanning(
         previousFiles = currentFiles;
         const result = await scanRepositoryFiles(api, files, results, templates, compiler);
         const analyzed = result.outcomes.filter((entry) => entry.status === "analyzed").length;
-        const partial = result.outcomes.filter((entry) => entry.status === "partial").length;
+        const partial = result.outcomes.filter((entry): entry is Extract<typeof entry, { status: "partial" }> => entry.status === "partial");
         const skipped = result.outcomes.filter((entry) => entry.status === "skipped").length;
         const findings = result.snapshots.reduce((total, snapshot) => total + snapshot.issues.length, 0);
         void api.window.showInformationMessage(
           `OPS AODA: ${files.length} files discovered, ${result.snapshots.length} processed, ` +
           `${findings} confirmed findings, ${result.failures.length} failed. ` +
-          `Files attempted ${result.outcomes.length}, analyzed ${analyzed}, skipped ${skipped}, partial ${partial}. ` +
-          (partial || skipped || result.failures.length ? "Coverage is incomplete. " : "") +
+          `Files attempted ${result.outcomes.length}, analyzed ${analyzed}, skipped ${skipped}, partial ${partial.length}. ` +
+          (partial.length || skipped || result.failures.length ? "Coverage is incomplete. " : "") +
           "Results cover the implemented static checks. See Problems for findings.",
         );
-        if (result.outcomes.some((entry) => entry.status !== "analyzed")) {
+        // Partially analyzed files were processed: their findings are reported and some checks were not decided.
+        if (partial.length > 0) {
+          void api.window.showInformationMessage(
+            "OPS AODA partially analyzed (findings are reported; some checks were not decided):\n" +
+            partial.map((entry) => `${entry.fileUri}: ${entry.reason}`).join("\n"),
+          );
+        }
+        const unprocessed = result.outcomes.filter((entry): entry is Extract<typeof entry, { status: "skipped" | "failed" }> =>
+          entry.status === "skipped" || entry.status === "failed");
+        if (unprocessed.length > 0) {
           void api.window.showWarningMessage(
-            "OPS AODA could not process:\n" + result.outcomes.filter((entry) => entry.status !== "analyzed").map((entry) =>
+            "OPS AODA could not process:\n" + unprocessed.map((entry) =>
               `${entry.fileUri}: ${entry.reason}`).join("\n"),
           );
         }

@@ -2,7 +2,7 @@
 
 OPS AODA Agent is a VS Code extension that helps developers find and fix common
 accessibility issues in HTML and ASP.NET Razor (`.cshtml`) source, including
-legacy applications. It highlights findings in the Problems panel and provides
+legacy applications, and in Angular component templates. It highlights findings in the Problems panel and provides
 remediation guidance tied to WCAG criteria.
 
 ## Run locally
@@ -28,8 +28,8 @@ Extension Development Host. You can scan the fixtures without an ASP.NET server.
 
 | Command Palette action | What it does |
 | --- | --- |
-| **OPS AODA: Scan Current Page** | Scans the current HTML or Razor buffer. The active supported file also rescans after a brief typing pause or when you switch to it. |
-| **OPS AODA: Scan Repository** | Scans supported files across the open workspace and reports analyzed, skipped, and failed files. |
+| **OPS AODA: Scan Current Page** | Scans the current HTML, Razor or Angular template buffer. The active supported file also rescans after a brief typing pause or when you switch to it. |
+| **OPS AODA: Scan Repository** | Scans supported files across the open workspace and reports analyzed, partially analyzed, skipped, and failed files. |
 | **OPS AODA: Show Scan Issues** | Opens a finding from the current page's scan and displays its source and remediation guidance. |
 | **OPS AODA: Open Agent UI** | Opens the Activity Bar sidebar for scan findings and optional GitHub Copilot assistance. With a Copilot model available, you can review and approve proposed edits for structural findings. |
 
@@ -70,9 +70,23 @@ Demo Razor constructs and recoverable attribute spacing errors now allow partial
 with zero findings means the implemented checks found nothing in the analyzed
 source. AODA and WCAG compliance still require review of the rendered page.
 
+Angular component templates are identified from `angular.json` and
+`templateUrl` references and parsed with the Angular compiler, without running
+application code. The 14 checks that apply to component templates run on them;
+the four document-level checks (page language, title, main landmark, viewport)
+apply to the application's `index.html`, which is scanned as HTML. A template is
+*analyzed* when every check is decided and *partial* when a check depends on
+runtime values or on content the template cannot see, such as child components.
+Undecided checks are reported as coverage notices, not as findings. See the
+[scanner reference](docs/scanner-reference.md) for the supported Angular syntax
+and limitations.
+
 ## Verify and contribute
 
 Run `npm run typecheck` and `npm test` from the repository root. See the
 [scanner reference](docs/scanner-reference.md) for detection limits, scan
 outcomes, and integration contracts. See the
 [legacy Razor fixtures](tests/fixtures/legacy/README.md) for additional smoke checks.
+`npm run acceptance:angular` is an optional acceptance run of Angular scanning
+in a real Extension Development Host; see
+[Angular acceptance testing](docs/angular/acceptance-testing.md).

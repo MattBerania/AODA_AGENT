@@ -213,5 +213,28 @@ test('repository keeps partial demo findings and reports incomplete coverage', a
   assert.equal(result.outcomes[0].status, 'partial');
   assert.equal(result.snapshots[0].issues.length, 1);
   assert.match(host.messages.info[0], /partial 1/);
-  assert.match(host.messages.warning[0], /Anti-forgery/);
+  // Phase 4.8 (G7): a partially analyzed file was processed, so it is listed separately, not as "could not process".
+  assert.match(host.messages.info[1], /^OPS AODA partially analyzed \(findings are reported; some checks were not decided\):\n/);
+  assert.match(host.messages.info[1], /Index\.cshtml: .*Anti-forgery/);
+  assert.deepEqual(host.messages.warning, []);
+});
+
+test('repository summaries distinguish analyzed, partial, skipped and failed files', async () => {
+  const files = ['clean.html', 'partial.cshtml', 'skip.cshtml', 'failed.html'].map(name => makeUri('file:///demo/' + name));
+  const host = makeHost({ discover: async () => files, open: async uri => {
+    if (uri === files[3]) throw new Error('Permission denied');
+    return { uri, version: 1, getText: () => uri === files[0] ? '<img alt="">'
+      : uri === files[1] ? '@page\n<img>\n@Html.AntiForgeryToken()' : '@if (true) { <img> }' };
+  } });
+  const result = await host.run();
+  assert.deepEqual(result.outcomes.map(entry => entry.status), ['analyzed', 'partial', 'skipped', 'failed']);
+  assert.match(host.messages.info[0], /Files attempted 4, analyzed 1, skipped 1, partial 1\. Coverage is incomplete\./);
+  assert.match(host.messages.info[0], /1 failed/);
+  assert.match(host.messages.info[1], /partial\.cshtml/);
+  assert.doesNotMatch(host.messages.info[1], /skip\.cshtml|failed\.html|clean\.html/);
+  assert.equal(host.messages.warning.length, 1);
+  assert.match(host.messages.warning[0], /^OPS AODA could not process:\n/);
+  assert.match(host.messages.warning[0], /skip\.cshtml/);
+  assert.match(host.messages.warning[0], /failed\.html: Permission denied/);
+  assert.doesNotMatch(host.messages.warning[0], /partial\.cshtml|clean\.html/);
 });

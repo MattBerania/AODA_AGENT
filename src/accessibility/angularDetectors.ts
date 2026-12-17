@@ -44,6 +44,8 @@ export type ContentReason =
   | "possible-duplicate"
   /** A heading that may or may not precede another one at runtime. */
   | "heading-sequence"
+  /** A stylesheet in the template, which keeps inline-text-contrast from being evaluated. */
+  | "stylesheet"
   /** Content under control flow that may render zero times. */
   | "conditional-content";
 
@@ -190,8 +192,12 @@ interface RuleContext {
   readonly duplicates: () => ReadonlyMap<Element, readonly Fact[]>;
   /** heading-order verdicts per heading, computed once per template. */
   readonly headingOrder: () => ReadonlyMap<Element, HeadingVerdict>;
+  /** Labels indexed by their `for` value, built once per template for form-control-name. */
+  readonly labels: () => LabelIndex;
   /** Whether the template loads a stylesheet, which disables inline-text-contrast as on the HTML route. */
   readonly stylesheet: () => Fact;
+  /** The consolidated inline-text-contrast notice for a stylesheet, computed once per template. */
+  readonly contrastStylesheet: () => StylesheetNotice | undefined;
 }
 
 const spanOf = ({ startOffset, endOffset }: { startOffset: number; endOffset: number }): OffsetSpan =>
@@ -751,18 +757,82 @@ function formControlMayHaveName(control: Element, details: AngularElementInfo, c
       }
     }
   }
+  // A definite name decides the result; later facts could only add causes that `or` would drop.
+  if (facts.some(({ value }) => value === true)) return fact(true);
 
-  for (const label of context.template.elements) {
-    if (label.tagName !== "label") continue;
+  const index = context.labels();
+  for (const label of labelCandidates(control, id, index)) {
     const labelDetails = info(label, context.template);
     const associated = labelAssociated(label, labelDetails, control, details, id);
     if (associated.value === false) continue;
     // A hidden label is conservatively treated as possibly naming the control, as on HTML.
-    const labelNames = combine(or, [excluded(label, context.template, LABEL_EXCLUSION),
-      mayHaveName(label, labelDetails, context, control)]);
-    facts.push(combine(and, [associated, labelNames]));
+    // Its naming depends on the control only when the control is inside it (the control's own content is skipped).
+    const wrapping = isAncestor(label, control);
+    let labelNames = wrapping ? undefined : index.naming.get(label);
+    if (!labelNames) {
+      labelNames = combine(or, [excluded(label, context.template, LABEL_EXCLUSION),
+        mayHaveName(label, labelDetails, context, control)]);
+      if (!wrapping) index.naming.set(label, labelNames);
+    }
+    const labelled = combine(and, [associated, labelNames]);
+    if (labelled.value === true) return labelled;
+    facts.push(labelled);
   }
   return combine(or, facts);
+}
+
+interface LabelIndex {
+  /** Source position of every label, so candidates keep source order. */
+  readonly position: ReadonlyMap<Element, number>;
+  /** Labels with a known, non-empty `for`, by its exact value (matching is exact, as on HTML). */
+  readonly byFor: ReadonlyMap<string, readonly Element[]>;
+  /** Labels with a known, non-empty `for`: candidates for a control whose id is unresolved. */
+  readonly knownFor: readonly Element[];
+  /** Labels whose `for` is unresolved: candidates for any control that may have an id. */
+  readonly unresolvedFor: readonly Element[];
+  /** Naming facts of labels that do not contain the control being checked. */
+  readonly naming: Map<Element, Fact>;
+}
+
+function buildLabelIndex(template: AngularTemplate): LabelIndex {
+  const position = new Map<Element, number>();
+  const byFor = new Map<string, Element[]>();
+  const knownFor: Element[] = [];
+  const unresolvedFor: Element[] = [];
+  for (const label of template.elements) {
+    if (label.tagName !== "label") continue;
+    position.set(label, position.size);
+    const target = resolveAngularAttribute(label, info(label, template), "for");
+    if (target.state === "unresolved") unresolvedFor.push(label);
+    else if (target.state === "known" && target.value !== "") {
+      knownFor.push(label);
+      const same = byFor.get(target.value);
+      if (same) same.push(label); else byFor.set(target.value, [label]);
+    }
+  }
+  return { position, byFor, knownFor, unresolvedFor, naming: new Map() };
+}
+
+/**
+ * The labels `labelAssociated()` may not reject, in source order and without
+ * duplicates: wrapping labels, plus labels whose `for` may match the control's
+ * id. Every other label has no `for` and does not wrap the control, has a known
+ * `for` that differs from the known id (or is empty), or has an unresolved `for`
+ * while the control has no id, so it is never associated.
+ */
+function labelCandidates(control: Element, id: AttributeResolution, index: LabelIndex): Element[] {
+  const candidates = new Set<Element>();
+  for (let parent = control.parentNode; parent && "tagName" in parent; parent = parent.parentNode) {
+    if (parent.tagName === "label") candidates.add(parent);
+  }
+  if (id.state === "unresolved") {
+    for (const label of index.knownFor) candidates.add(label);
+    for (const label of index.unresolvedFor) candidates.add(label);
+  } else if (id.state === "known" && id.value !== "") {
+    for (const label of index.byFor.get(id.value) ?? []) candidates.add(label);
+    for (const label of index.unresolvedFor) candidates.add(label);
+  }
+  return [...candidates].sort((a, b) => index.position.get(a)! - index.position.get(b)!);
 }
 
 /** A wrapping `<label>`, or a `<label for>` that matches the button's `id` (label content is not validated, as on HTML). */
@@ -1015,7 +1085,10 @@ function paragraphHasOnlyText(paragraph: Element, details: AngularElementInfo, c
 }
 
 interface ContrastVerdict {
+  /** The verdict without the stylesheet gate. */
   readonly fact: Fact;
+  /** In the check's scope with colours that are measurable or undecided, whatever the ratio. */
+  readonly relevant: Fact;
   /** The measured pair behind a definite finding. */
   readonly measured?: { readonly foreground: Extract<StyleValue, { state: "hex" }>; readonly background: string; readonly ratio: number };
 }
@@ -1121,41 +1194,80 @@ function ownStyles(paragraph: Element, details: AngularElementInfo, source: stri
 const contrastVerdicts = new WeakMap<Element, ContrastVerdict>();
 
 /**
- * inline-text-contrast, HTML `findInlineContrast`: a paragraph with only
- * direct text, no inline-styled ancestor and no stylesheet in the template,
- * whose declared colours are both opaque hex values measuring below 3:1.
- * Colours may come from the static `style` or from Angular styling bindings.
+ * inline-text-contrast, HTML `findInlineContrast`, before the stylesheet gate:
+ * a paragraph with only direct text and no inline-styled ancestor, whose
+ * declared colours are both opaque hex values measuring below 3:1. Colours
+ * may come from the static `style` or from Angular styling bindings.
  */
 function contrastVerdict(paragraph: Element, details: AngularElementInfo, context: RuleContext): ContrastVerdict {
   let verdict = contrastVerdicts.get(paragraph);
   if (verdict) return verdict;
   const styles = ownStyles(paragraph, details, context.template.source);
   if (!styles) {
-    verdict = { fact: fact(false) };
+    verdict = { fact: fact(false), relevant: fact(false) };
   } else {
     const { foreground, background } = styles;
     let measured: ContrastVerdict["measured"];
+    let measurable: Fact;
     let low: Fact;
     if ([foreground, background].some(({ state }) => state === "removed" || state === "unsupported")) {
-      low = fact(false);
+      measurable = low = fact(false);
     } else if (foreground.state === "hex" && background.state === "hex") {
       const ratio = contrastRatio(foreground.value, background.value)!;
+      measurable = fact(true);
       low = fact(contrastTooLow(ratio));
       if (low.value === true) measured = { foreground, background: background.value, ratio };
     } else {
-      low = fact("unknown", [foreground, background].flatMap((value) => value.state === "unknown" ? value.causes : []));
+      measurable = low = fact("unknown", [foreground, background].flatMap((value) => value.state === "unknown" ? value.causes : []));
     }
-    const result = low.value === false ? low : combine(and, [
-      negate(context.stylesheet()),
+    const scope = measurable.value === false ? measurable : combine(and, [
       paragraphHasOnlyText(paragraph, details, context),
       negate(ancestorStyled(paragraph, context)),
       negate(styles.others),
-      low,
     ]);
-    verdict = result.value === true ? { fact: result, measured: measured! } : { fact: result };
+    const relevant = measurable.value === false ? measurable : combine(and, [scope, measurable]);
+    const result = low.value === false ? low : combine(and, [scope, low]);
+    verdict = result.value === true ? { fact: result, relevant, measured: measured! } : { fact: result, relevant };
   }
   contrastVerdicts.set(paragraph, verdict);
   return verdict;
+}
+
+interface StylesheetNotice {
+  /** The paragraph that carries the consolidated notice. */
+  readonly owner: Element;
+  readonly fact: Fact;
+}
+
+/**
+ * HTML parity: a stylesheet in the template disables inline-text-contrast.
+ * Instead of silence, the Angular route reports one notice per template when
+ * the stylesheet prevents (or, for a bound `rel`, may prevent) evaluating
+ * paragraphs the check would otherwise measure or leave undecided, whatever
+ * their ratio. The notice sits on the first such paragraph, preferring one
+ * that is definitely a candidate.
+ */
+function contrastStylesheetNotice(context: RuleContext): StylesheetNotice | undefined {
+  const sheet = context.stylesheet();
+  if (sheet.value === false) return undefined;
+  const { template } = context;
+  const candidates: { paragraph: Element; definite: boolean }[] = [];
+  for (const paragraph of template.elements) {
+    if (paragraph.namespaceURI !== HTML || paragraph.tagName !== "p" || !paragraph.sourceCodeLocation?.startTag) continue;
+    const { relevant } = contrastVerdict(paragraph, info(paragraph, template), context);
+    if (relevant.value === false) continue;
+    const candidate = combine(and, [negate(excluded(paragraph, template, HIDDEN_ONLY)), relevant]);
+    if (candidate.value !== false) candidates.push({ paragraph, definite: candidate.value === true });
+  }
+  if (candidates.length === 0) return undefined;
+  const owner = (candidates.find(({ definite }) => definite) ?? candidates[0]!).paragraph;
+  if (sheet.value === "unknown") return { owner, fact: sheet };
+  const count = candidates.length;
+  return {
+    owner,
+    fact: contentCause(owner, "stylesheet", spanOf(owner.sourceCodeLocation!.startTag!),
+      `a stylesheet in this template, so contrast was not evaluated for ${count} ${count === 1 ? "paragraph" : "paragraphs"}`),
+  };
 }
 
 interface AngularRule {
@@ -1249,7 +1361,11 @@ const RULES: readonly AngularRule[] = [
     // Low contrast affects everyone who sees the text, whether or not it is exposed to assistive technology or has a role.
     exclusion: HIDDEN_ONLY,
     applies: (element) => element.tagName === "p",
-    violates: (paragraph, details, context) => contrastVerdict(paragraph, details, context).fact,
+    violates: (paragraph, details, context) => {
+      const sheet = context.contrastStylesheet();
+      if (sheet) return sheet.owner === paragraph ? sheet.fact : fact(false);
+      return contrastVerdict(paragraph, details, context).fact;
+    },
     message: (paragraph, details, context) => {
       const { measured } = contrastVerdict(paragraph, details, context);
       if (!measured) throw new Error("An inline contrast finding requires a measured pair.");
@@ -1334,7 +1450,7 @@ const RULES: readonly AngularRule[] = [
   },
 ];
 
-/** Rules adapted for Angular templates so far. Phase 4 adds the others incrementally. */
+/** Every detector that applies to Angular component templates; the 4 document-level rules do not (E9). */
 export const ANGULAR_RULE_IDS: readonly string[] = RULES.map(({ id }) => id);
 
 /**
@@ -1357,9 +1473,11 @@ export function evaluateAngularTemplate(template: AngularTemplate): AngularDecis
     ids: lazy(() => buildIdIndex(template)),
     duplicates: lazy(() => analyzeDuplicates(context)),
     headingOrder: lazy(() => analyzeHeadingOrder(context)),
+    labels: lazy(() => buildLabelIndex(template)),
     stylesheet: lazy(() => combine(or, [fact(template.stylesheets), ...template.elements
       .filter((element) => element.namespaceURI === HTML && element.tagName === "link")
       .map((link) => valueIs(link, info(link, template), "rel", relLoadsStylesheet))])),
+    contrastStylesheet: lazy(() => contrastStylesheetNotice(context)),
   };
   const decisions: AngularDecision[] = [];
   for (const element of template.elements) {

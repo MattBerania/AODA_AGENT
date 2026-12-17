@@ -59,8 +59,12 @@ HTML parse errors also cause a skip except for a missing doctype.
 ## Outcomes and diagnostics
 
 - `scanAccessibilityOutcome(source, fileUri)` returns `analyzed` with a
-  possibly empty findings list, or `skipped` or `failed` with a reason and an
-  empty list. Use this API when reporting scan coverage.
+  possibly empty findings list, `partial` with findings, coverage notices and
+  a reason when some checks could not be decided, or `skipped` or `failed`
+  with a reason and an empty list. Use this API when reporting scan coverage.
+  An `analyzed` result with zero findings means the implemented checks found
+  nothing within their supported scope; it does not establish accessibility
+  compliance.
 - The compatibility API `scanAccessibility(source, fileUri)` returns an
   `AccessibilityIssue[]`, with an empty array for skipped input, and throws on
   failure. The `opsAoda.scanCurrentPage` command also returns an
@@ -72,8 +76,10 @@ HTML parse errors also cause a skip except for a missing doctype.
 - The repository command discovers case-insensitive `.html` and `.cshtml`
   filenames across workspace folders. Its exclusion pattern covers
   `node_modules`, `bin`, `obj`, `dist`, `.git`, and `.vs` directories.
-  The summary counts analyzed, skipped, and failed files and reports reasons
-  for files it could not analyze.
+  The summary counts analyzed, partial, skipped, and failed files. Partially
+  analyzed files keep their findings and notices and are listed separately
+  with their reasons; only skipped and failed files are listed as files it
+  could not process.
 - Diagnostics and scan snapshots are stored by URI and tied to a document
   version. Editing a document invalidates its results. A supported active
   editor rescans after a 400 ms pause, and rescanning one file preserves other
@@ -101,11 +107,16 @@ replacement before choosing **Apply fix**. **Verified** means the target buffer
 matched the approved edit and a fresh scan cleared the finding at that location.
 **Applied** reports a confirmed edit alongside the scan outcome. **Unverified**
 means VS Code accepted the edit but the resulting buffer could not be confirmed.
+Verification requires an `analyzed` rescan, so a fix in a file with any
+undecided check is reported as applied. A cleared finding is not proof that the
+problem was solved: a change that moves the construct outside a detector's
+supported scope (for example adding a `role` to an unnamed button) also clears
+it and is reported as verified.
 
 ## Angular template routing
 
-Angular template scanning is under development
-([implementation plan](angular/implementation-plan.md)). The extension
+Angular template scanning follows the
+[implementation plan](angular/implementation-plan.md). The extension
 identifies Angular external templates and routes them away from the HTML
 parser, which misreads Angular binding syntax.
 
@@ -125,10 +136,9 @@ code:
    that contain Angular-like syntax.
 
 An identified template is parsed by the Angular compiler (see below) and never
-falls back to the HTML parser. Only adapted checks run on Angular templates
-(see "Angular detectors"), so a parsed template is `partial` with the evidence
-and the available checks in its reason. It is never reported as fully
-analyzed while other checks are unavailable.
+falls back to the HTML parser. Every detector that applies to component
+templates runs on it (see "Angular detectors"); the result is `analyzed` when
+every check is decided and `partial` when some checks could not be decided.
 `scanAccessibilityOutcome(source, fileUri, { template, angularCompiler })`
 receives the classification and the compiler state. Existing callers that omit
 them are unchanged, and `.cshtml` files are never reclassified.
@@ -169,7 +179,7 @@ stays synchronous and reads the loader's current state:
 | Loading | `skipped`: the parser is still loading. Results recorded while loading are refreshed once it settles, and the repository command waits for it. |
 | Unavailable | `skipped` with the load error. One warning is shown at activation. |
 | Ready, parse errors | `skipped` with the first error's line and column and a count of the others |
-| Ready, parsed | `partial`: adapted detectors run (see "Angular detectors") |
+| Ready, parsed | `analyzed` when every applicable check is decided; `partial` with coverage notices when some are not (see "Angular detectors") |
 | Unexpected internal error | `failed` |
 
 `parseAngularTemplate()` in `src/accessibility/angular.ts` calls
@@ -205,6 +215,13 @@ into parse5-shaped nodes that the existing detectors read:
   expression is its `ngForOf` binding (`*ngFor="items"`).
 - A `*directive` element is visited once even though Angular wraps it in a
   template that shares its attributes.
+- A native `<template>` element (HTML namespace) is a node with its attributes,
+  but its content is not visited: Angular's renderer appends that content to
+  the inert `template.content`, as the browser parser does, and the HTML route
+  skips it too. Content an application clones from a native template at
+  runtime is not analyzed. `ng-template` and SVG `<template>` are unaffected.
+- Parser warnings (non-error diagnostics) are recorded in `warnings` but are
+  not reported or used by any check.
 - Locations use Angular's UTF-16 offsets into the original text. Lines and
   columns are recomputed with `\r\n`, `\r` and `\n` as line breaks, matching
   parse5 and VS Code. Void and self-closing elements have no end tag location.
@@ -304,7 +321,7 @@ three apply (`{ hidden, ariaHidden, presentationRole }`); a boolean means
 Unrelated bindings and events never affect the result, and neither does markup
 on `ng-container` or `ng-template`. Razor-only exclusions (`runat`, `asp-*`)
 do not apply. How a detector treats an unresolved exclusion is decided per rule
-in Phase 4.
+(see "Angular detectors").
 
 Value-resolution limitations:
 
@@ -337,8 +354,8 @@ Bindings override static attributes, so `alt="a" [attr.alt]="null"` is absent.
 
 ## Angular detectors
 
-`src/accessibility/angularDetectors.ts` runs the detectors adapted so far
-(Phase 4, incremental) on the parsed template. Shared, route-independent
+`src/accessibility/angularDetectors.ts` runs every detector that applies to
+component templates (14 of the 18 rules) on the parsed template. Shared, route-independent
 pieces live in `src/accessibility/detectorCore.ts`: the issue factory (IDs,
 ranges, de-duplication, sorting), finding messages, the naming-attribute list
 and each adapted rule's verdict. The HTML/Razor route uses the same pieces, so
@@ -363,12 +380,27 @@ An unresolved value only produces a notice when it can change the verdict.
 present either way, and `<div hidden><img [attr.alt]="x"></div>` produces
 nothing, because the definite exclusion wins.
 
-**Outcome.** While detectors are adapted incrementally, every parsed Angular
-template is `partial`, even with no findings: completed static analysis of
-the available checks is not full rule coverage. The first notice (at 0:0)
-lists the available checks. The `reason` summarizes the evidence, the
-available checks and the number of undecided checks. Parse errors, an
-unavailable compiler and internal errors keep their earlier outcomes.
+**Outcome.**
+
+| Status | Angular template |
+| --- | --- |
+| `analyzed` | Every applicable check finished within its supported scope and none is undecided. The result may contain findings. |
+| `partial` | At least one check could not be decided in this file. Findings are kept, and each undecided check is a coverage notice. The `reason` gives the evidence and the number of undecided checks, for example `Angular component template (referenced by templateUrl in app.component.ts). 2 checks could not be decided by static analysis.` |
+| `skipped` | Reliable analysis could not begin: the compiler is loading or unavailable, or the template has a parse error. |
+| `failed` | An unexpected scanner error. |
+
+- Zero findings is not accessibility compliance. An `analyzed` template has no
+  confirmed findings and no undecided checks within the documented scope only.
+- Inherent limits that apply to every template (child components, directive
+  host bindings, external CSS, the document-level rules below) never make a
+  template `partial` by themselves, as layouts and external CSS do not on the
+  HTML route. Only checks undecided in this file do.
+- The four document-level rules (`document-language`, `document-title`,
+  `landmark-main`, `meta-viewport-zoom`) are not applicable to component
+  templates and do not run on them (decision E9). Application entry pages such
+  as `index.html` stay on the HTML route, where they run.
+- Until Phase 4.8, every Angular template was `partial` with a file-level
+  notice at 0:0 listing the adapted checks. That notice no longer exists.
 
 | Rule | Angular status | Notes |
 | --- | --- | --- |
@@ -386,6 +418,11 @@ unavailable compiler and internal errors keep their earlier outcomes.
 | `heading-order` | Partial (Phase 4.6) | Same skip test (`level > previous + 1`) and message as HTML, against the immediately preceding rendered heading. See "Heading order". Partial because headings rendered by components, projection or outlets are not visible. |
 | `duplicate-id` | Partial (Phase 4.6) | Same message as HTML for known, trimmed, non-empty ids (static, `[id]`, `[attr.id]`, literal interpolation) on HTML elements. See "Duplicate ids". Partial because dynamic ids and loop repetition can only be reported as undecided, and the analysis is limited to one template. |
 | `inline-text-contrast` | Partial (Phase 4.7) | Same declaration subset, 3:1 threshold, message and token location as HTML for a `p` with direct text. Colours may also come from Angular styling bindings. See "Inline text contrast". Partial because component, global and directive styles are not visible, and many runtime styles can only be reported as undecided. |
+| `document-language`, `document-title`, `landmark-main`, `meta-viewport-zoom` | Not applicable (E9) | Document-level rules for `<html>`, `<head>`, `<body>` and the viewport `<meta>`, which belong to the application's entry page, not to component templates. They are not run on Angular templates and never make a result partial. |
+
+Detector status describes each check's supported static scope. It is not a
+measure of WCAG coverage: 14 applicable detectors cover a small part of WCAG,
+and a template without findings can still fail many success criteria.
 | All other rules | Not yet available | Not run on Angular templates. Ordinary HTML and CSHTML still run them. |
 
 Every rule is checked once per source element in every branch, loop and
@@ -542,8 +579,22 @@ Text and stylesheets:
   `ng-container` outlets and `[innerHTML]`/`[textContent]` are undecided.
 - Angular removes `<style>` elements and relative `<link rel="stylesheet">`
   elements from the template and treats them as component styles. Either
-  disables the check, as a detectable stylesheet does on HTML. So does any
-  other stylesheet link. A bound `rel` on a link is undecided.
+  disables the check, as a detectable stylesheet does on HTML, and so does any
+  other stylesheet link. Instead of skipping silently, the Angular route
+  reports one notice per template, on the first relevant paragraph, when the
+  stylesheet keeps the check from evaluating any paragraph it would otherwise
+  measure or leave undecided, whatever the ratio: `Inline Text Contrast Review
+  not checked: depends on a stylesheet in this template, so contrast was not
+  evaluated for 2 paragraphs.` There is no notice when no paragraph is
+  relevant. A bound `rel` on a link (which may load a stylesheet) gives one
+  notice citing the binding. The HTML route is unchanged and skips silently.
+- Other scope limits stay silent and are documented, as on HTML: colours other
+  than opaque hex values, statically styled ancestors, and a static `style`
+  with any other declaration. Replacing a hex colour by hand with a named
+  colour therefore clears a finding without fixing it; the contrast fix itself
+  only accepts hex colours.
+- The check reports only pairs below 3:1, the large-text minimum, so a pair
+  between 3:1 and 4.5:1 that fails for normal text is not reported.
 
 **Fixes.** A finding's range is the effective foreground token, whether it is
 in the static `style`, a `[style.color]` literal or an object literal, so the
@@ -599,10 +650,10 @@ Intentional differences from the HTML route:
   presentation role (the text is still visible), ignores bound box geometry
   (a static `width` still leaves the paragraph unchecked, as on HTML), and
   reports pure interpolation (`{{ message }}`) as undecided where the HTML
-  route reads it as literal text.
-- Content inside a native `<template>` element is checked on Angular templates
-  for every rule; the HTML route skips it as inert (pre-existing; to be
-  reviewed in Phase 4.8). Angular templates normally use `ng-template`.
+  route reads it as literal text. A stylesheet gives one notice instead of
+  silence.
+- A `<style>` inside a native `<template>` still disables contrast on Angular
+  (Angular extracts it as a component style); on HTML it is inert.
 
 Limitations:
 
@@ -637,9 +688,12 @@ Limitations:
   not detected. Correlated conditions (`@if (a)` and `@if (!a)`) are treated as
   independent, which produces notices rather than findings. Loop cardinality is
   unknown.
-- `form-control-name` evaluates every label for every control. A template with
-  hundreds of controls and labels sharing ids takes noticeably longer (about
-  0.3 s for 220 of each on the development machine).
+- `form-control-name` indexes labels by their exact `for` value once per
+  template. A control is compared only with wrapping labels, labels whose `for`
+  may match its id, and labels with an unresolved `for`. When most labels and
+  controls use dynamic `for`/`id` values, every pair is still a candidate (each
+  notice cites every possible label), so such templates remain the slowest
+  case (about 0.2–0.3 s for 300 of each on the development machine).
 - `inline-text-contrast` reads inline styles only. Component, global and
   directive host styles, inheritance, `!important` stylesheet rules, background
   images, text shadows and computed styles are not evaluated, and colours
@@ -651,12 +705,16 @@ Limitations:
   as any static `alt` value does on the HTML route.
 - Notices are stored in the scan snapshot. The sidebar shows the `reason`,
   and notices are not published to Problems.
-- Automated fix verification requires an `analyzed` rescan, so applied fixes
-  in Angular templates are reported as applied, not verified, while Angular
-  outcomes are `partial`. A proposed static attribute does not take effect
-  when a binding overrides it (for example a static `alt` with
-  `[attr.alt]="null"`, or a static `tabindex` with `[tabIndex]`); the rescan
-  keeps the finding.
+- Automated fix verification requires an `analyzed` rescan, so a fix in a
+  template with any undecided check is reported as applied, not verified, and
+  a fix that turns a finding into an undecided check is applied. A proposed
+  static attribute does not take effect when a binding overrides it (for
+  example a static `alt` with `[attr.alt]="null"`, or a static `tabindex` with
+  `[tabIndex]`); the rescan keeps the finding. A change that moves the element
+  outside a detector's scope (for example a `role` on an unnamed button) clears
+  the finding and is reported as verified. Angular remediation verification is
+  therefore not production-ready; see the Phase 5 integration items in the
+  progress document.
 
 ## Legacy Razor smoke check
 

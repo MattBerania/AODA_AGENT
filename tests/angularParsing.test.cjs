@@ -251,17 +251,14 @@ test('malformed templates return explicit skipped outcomes with the first error 
   }
 });
 
-test('a parsed template is analyzed by the Angular detectors, stays partial, and never falls back to HTML parsing', () => {
+test('a parsed template is analyzed by the Angular detectors and never falls back to HTML parsing', () => {
   const source = '<img src="x.png"><meta name="viewport" content="user-scalable=no">';
   assert.deepEqual(scanAccessibilityOutcome(source, fileUri).issues.map((issue) => issue.ruleId), ['image-text-alternative', 'meta-viewport-zoom']);
   const outcome = scanAccessibilityOutcome(source, fileUri, { template, angularCompiler: ready });
-  assert.equal(outcome.status, 'partial');
-  // Only adapted rules run; the document-level meta-viewport-zoom is not available for Angular templates.
+  // The document-level meta-viewport-zoom is not applicable to component templates (E9), so it neither runs
+  // nor makes the outcome partial. Every applicable check is decided, so the template is analyzed.
+  assert.deepEqual(outcome, { status: 'analyzed', issues: outcome.issues });
   assert.deepEqual(outcome.issues.map((issue) => issue.ruleId), ['image-text-alternative']);
-  assert.equal(outcome.reason, 'Angular component template (referenced by templateUrl in demo.component.ts). Static analysis completed for ' +
-    'aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, ' +
-    'inline-text-contrast, image-text-alternative, button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id. ' +
-    'Other checks are not yet available for Angular templates, so coverage is incomplete.');
 });
 
 test('compiler loading, unavailability and internal errors produce explicit outcomes', async () => {
@@ -324,8 +321,9 @@ test('the repository command waits for the compiler so templates are not skipped
   assert.equal(discovered, false);
   release(ng);
   const result = await running;
-  assert.equal(result.outcomes[0].status, 'partial');
-  assert.match(result.outcomes[0].reason, /Static analysis completed for aria-hidden-focusable, .*image-text-alternative/);
+  // Fully decided: the finding is confirmed and no check is undecided.
+  assert.equal(result.outcomes[0].status, 'analyzed');
+  assert.equal(result.outcomes[0].reason, undefined);
   assert.deepEqual(result.outcomes[0].issues.map((issue) => issue.ruleId), ['image-text-alternative']);
   assert.deepEqual(messages.error, []);
 });
@@ -348,8 +346,9 @@ test('current-page results recorded while the compiler loads are refreshed once 
   await compiler.load();
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(host.integration.getLatestScan().status, 'partial');
-  assert.match(host.integration.getLatestScan().reason, /Static analysis completed for aria-hidden-focusable, .*image-text-alternative/);
+  // Once parsed, the clean template is analyzed (no findings, no undecided checks), no longer skipped.
+  assert.equal(host.integration.getLatestScan().status, 'analyzed');
+  assert.deepEqual(host.integration.getLatestScan().issues, []);
   assert.equal(host.integration.getLatestScan().fileUri, fileUri);
   assert.equal(host.results.getSnapshot(other.uri.toString()), undefined);
   assert.deepEqual(host.messages.error, []);

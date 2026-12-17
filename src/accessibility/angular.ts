@@ -175,8 +175,9 @@ export interface AngularParseIssue {
  * The template as parse5-shaped nodes, so existing detectors can read it.
  * Only rendered elements (native and custom component hosts) and text become
  * nodes. ng-container, ng-template, ng-content and control-flow blocks are
- * recorded as control-flow steps on the nodes they contain. `attrs` holds only
- * static attributes; bindings and events live in `elementInfo`.
+ * recorded as control-flow steps on the nodes they contain. A native
+ * `<template>` element is a node, but its inert content is not. `attrs` holds
+ * only static attributes; bindings and events live in `elementInfo`.
  */
 export interface AngularTemplate {
   /** The template text that every span indexes. */
@@ -451,7 +452,9 @@ class TemplateAdapter implements Ng.TmplAstVisitor<void> {
     this.parent = node;
     this.furthest = 0;
     try {
-      this.visitAll(element.children);
+      // A native <template> is inert: Angular's renderer appends its children to `template.content`, and the
+      // HTML route skips that content too. The element itself, with its attributes, still renders.
+      if (!(namespaceURI === html.NS.HTML && tagName === "template")) this.visitAll(element.children);
     } finally {
       this.parent = savedParent;
     }

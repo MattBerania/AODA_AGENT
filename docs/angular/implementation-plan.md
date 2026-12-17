@@ -1,6 +1,6 @@
 # OPS AODA Agent: Angular Implementation Plan
 
-**Status:** Approved direction; Phase 0 complete; Phases 1–3 implemented and accepted (outstanding verification in the progress document); Phase 4 in progress (steps 4.1–4.6 approved with manual verification passed; step 4.7 `inline-text-contrast` ready for review, 2026-12-11; all 14 applicable detectors adapted, outcomes still `partial` until step 4.8)  
+**Status:** Approved direction; Phase 0 complete; Phases 1–3 implemented and accepted (outstanding verification in the progress document); Phase 4 in progress (steps 4.1–4.7 approved with manual verification passed; step 4.8 final compatibility review ready for review, 2026-12-11: 14 applicable detectors adapted (8 Supported, 6 Partial), 4 document-level detectors not applicable, Angular outcomes `analyzed` or `partial` by undecided checks)  
 **Target application:** eApprovals (Angular 18)  
 **Development owner:** Matthew  
 **Initial milestone:** Thursday, December 10, 2026 — Angular scanning implemented or actively being implemented

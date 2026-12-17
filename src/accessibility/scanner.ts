@@ -2,7 +2,7 @@ import { parse, type DefaultTreeAdapterMap } from "parse5";
 import type { AccessibilityIssue, ScanOutcome, CoverageNotice, ScanOptions, TemplateClassification } from "../types/accessibility";
 import { createLineMap, parseAngularTemplate } from "./angular";
 import type { AngularCompilerState } from "./angularCompiler";
-import { analyzeAngularTemplate, ANGULAR_RULE_IDS } from "./angularDetectors";
+import { analyzeAngularTemplate } from "./angularDetectors";
 import {
   ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector,
   duplicateIdMessage, headingOrderMessage, headingSkips,
@@ -540,21 +540,15 @@ function angularOutcome(source: string, fileUri: string, template: Extract<Templ
     return skip(`Angular template parse error at line ${line + 1}, column ${character + 1}: ${first!.message}${more}. No checks were run.`);
   }
   const { issues, notices } = analyzeAngularTemplate(source, fileUri, parsed.template);
-  const checks = ANGULAR_RULE_IDS.join(", ");
-  // While Phase 4 adapts detectors incrementally, a completed static analysis
-  // still has incomplete rule coverage, so the outcome is always partial.
-  const coverage: CoverageNotice = {
-    message: `Angular templates are currently checked for ${checks} only. Other checks are not yet available for Angular templates.`,
-    range: { startLine: 0, startCharacter: 0, endLine: 0, endCharacter: 0 },
-  };
-  const undecided = notices.length === 0 ? ""
-    : ` ${notices.length} ${notices.length === 1 ? "check depends" : "checks depend"} on runtime values and ${notices.length === 1 ? "was" : "were"} not decided.`;
+  // Every applicable check ran within its supported scope. Undecided checks make the outcome partial;
+  // document-level rules are not applicable to component templates (E9). Zero findings is not compliance.
+  if (notices.length === 0) return { status: "analyzed", issues };
+  const count = notices.length;
   return {
     status: "partial",
     issues,
-    notices: [coverage, ...notices],
-    reason: `Angular component template (${evidence}). Static analysis completed for ${checks}. ` +
-      `Other checks are not yet available for Angular templates, so coverage is incomplete.${undecided}`,
+    notices,
+    reason: `Angular component template (${evidence}). ${count} ${count === 1 ? "check" : "checks"} could not be decided by static analysis.`,
   };
 }
 

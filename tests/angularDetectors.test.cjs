@@ -9,7 +9,6 @@ const CHECKS = 'aria-hidden-focusable, tabindex-positive, clickable-non-interact
   'inline-text-contrast, image-text-alternative, ' +
   'button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id';
 const ADAPTED = CHECKS.split(', ');
-const COVERAGE = `Angular templates are currently checked for ${CHECKS} only. Other checks are not yet available for Angular templates.`;
 let ready;
 
 // The real compiler parses every template; nothing is mocked.
@@ -33,14 +32,28 @@ function offset(source, line, character) {
 const text = (source, range) =>
   source.slice(offset(source, range.startLine, range.startCharacter), offset(source, range.endLine, range.endCharacter));
 
-/** Findings and decision notices as source text. The file-level coverage notice is checked and omitted. */
+/**
+ * An Angular outcome's decision notices. `analyzed` carries none; `partial` carries at least one, each at an
+ * element (never the empty range the temporary file-level coverage notice used before Phase 4.8).
+ */
+function noticesOf(outcome, source) {
+  if (outcome.status === 'analyzed') {
+    assert.equal(outcome.notices, undefined, source);
+    return [];
+  }
+  assert.ok(outcome.notices.length > 0, source);
+  for (const { range } of outcome.notices) {
+    assert.ok(range.startLine < range.endLine || range.startCharacter < range.endCharacter, source);
+  }
+  return outcome.notices;
+}
+
+/** Findings and decision notices as source text. */
 function describe(source) {
   const outcome = scan(source);
-  assert.equal(outcome.status, 'partial', source);
-  assert.deepEqual(outcome.notices[0], { message: COVERAGE, range: { startLine: 0, startCharacter: 0, endLine: 0, endCharacter: 0 } });
   return {
     findings: outcome.issues.map((issue) => [issue.ruleId, text(source, issue.range)]),
-    notices: outcome.notices.slice(1).map((notice) => [text(source, notice.range), notice.message]),
+    notices: noticesOf(outcome, source).map((notice) => [text(source, notice.range), notice.message]),
   };
 }
 const startTag = (source) => /<img\b[^>]*>/i.exec(source)[0];
@@ -158,8 +171,8 @@ test('finding and notice ranges are exact with CRLF, surrogate pairs and multi-l
   const outcome = scan(source);
   assert.deepEqual(outcome.issues.map((issue) => issue.range), [{ startLine: 2, startCharacter: 2, endLine: 4, endCharacter: 14 }]);
   assert.equal(text(source, outcome.issues[0].range), '<img\r\n    src="a.png"\r\n    class="x">');
-  assert.deepEqual(outcome.notices[1].range, { startLine: 0, startCharacter: 6, endLine: 0, endCharacter: 26 });
-  assert.equal(text(source, outcome.notices[1].range), '<img [attr.alt]="a">');
+  assert.deepEqual(noticesOf(outcome)[0].range, { startLine: 0, startCharacter: 6, endLine: 0, endCharacter: 26 });
+  assert.equal(text(source, noticesOf(outcome)[0].range), '<img [attr.alt]="a">');
 });
 
 test('static markup gives the same image findings on the HTML and Angular routes', () => {
@@ -203,22 +216,33 @@ test('static markup gives the same image findings on the HTML and Angular routes
   }
 });
 
-test('Angular outcomes stay partial while detectors are adapted; unadapted rules are not reported', () => {
-  const prefix = 'Angular component template (referenced by templateUrl in demo.component.ts). Static analysis completed for ' +
-    `${CHECKS}. Other checks are not yet available for Angular templates, so coverage is incomplete.`;
-  // A clean template is still partial: completed static analysis is not full coverage.
-  const clean = '<main><h1>Title</h1></main>';
-  assert.deepEqual(scan(clean), {
-    status: 'partial', issues: [], reason: prefix,
-    notices: [{ message: COVERAGE, range: { startLine: 0, startCharacter: 0, endLine: 0, endCharacter: 0 } }],
-  });
-  assert.equal(scan('<img [attr.alt]="a">').reason, `${prefix} 1 check depends on runtime values and was not decided.`);
-  assert.equal(scan('<img [attr.alt]="a"><img [hidden]="h">').reason, `${prefix} 2 checks depend on runtime values and were not decided.`);
+test('Angular outcomes: analyzed when every applicable check is decided, partial when a check is undecided', () => {
+  const { ANGULAR_RULE_IDS } = require('../dist/accessibility/angularDetectors.js');
+  // All 14 applicable detectors run; the 4 document-level detectors are not applicable (E9).
+  assert.deepEqual(ANGULAR_RULE_IDS, ADAPTED);
+  const prefix = 'Angular component template (referenced by templateUrl in demo.component.ts).';
+  // A clean template is analyzed. Zero findings means the implemented checks found nothing, not compliance.
+  assert.deepEqual(scan('<main><h1>Title</h1></main>'), { status: 'analyzed', issues: [] });
+  assert.deepEqual(scan(''), { status: 'analyzed', issues: [] });
+  // An analyzed outcome may carry findings.
+  const analyzed = scan('<img src="a.png"><h1>Title</h1>');
+  assert.equal(analyzed.status, 'analyzed');
+  assert.deepEqual(analyzed.issues.map(({ ruleId }) => ruleId), ['image-text-alternative']);
+  // Undecided checks make it partial, with only the decision notices (no file-level coverage notice).
+  const partial = scan('<img src="a.png"><img [attr.alt]="a">');
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.reason, `${prefix} 1 check could not be decided by static analysis.`);
+  assert.deepEqual(partial.issues.map(({ ruleId }) => ruleId), ['image-text-alternative']);
+  assert.deepEqual(partial.notices.map(({ range }) => range.startCharacter), [17]);
+  assert.equal(scan('<img [attr.alt]="a"><img [hidden]="h">').reason, `${prefix} 2 checks could not be decided by static analysis.`);
+  // Parse errors and an unavailable compiler still skip.
+  assert.equal(scan('<div>@if (x) {</div>').status, 'skipped');
+  assert.equal(scanAccessibilityOutcome('<img>', fileUri, { template }).status, 'skipped');
 
-  // Rules not yet adapted (the document-level rules) run on the HTML route only.
+  // Document-level rules run on the HTML route only.
   const unadapted = '<meta name="viewport" content="user-scalable=no">';
   assert.deepEqual(scanHtml(unadapted).issues.map(({ ruleId }) => ruleId), ['meta-viewport-zoom']);
-  assert.deepEqual(scan(unadapted).issues, []);
+  assert.deepEqual(scan(unadapted), { status: 'analyzed', issues: [] });
 
   // Findings use the same rule metadata and message as the HTML route.
   const [angular] = scan('<img src="a.png">').issues;
@@ -229,7 +253,6 @@ test('Angular outcomes stay partial while detectors are adapted; unadapted rules
 /** One rule's findings (start-tag text) and notices ([start-tag text, cause]) on the Angular route. */
 function forRule(source, ruleId) {
   const outcome = scan(source);
-  assert.equal(outcome.status, 'partial', source);
   const prefix = `${getRule(ruleId).title} not checked: depends on `;
   const cause = (message) => {
     const rest = message.slice(prefix.length, -1);
@@ -238,7 +261,7 @@ function forRule(source, ruleId) {
   };
   return {
     findings: outcome.issues.filter((issue) => issue.ruleId === ruleId).map((issue) => text(source, issue.range)),
-    notices: outcome.notices.slice(1).filter((notice) => notice.message.startsWith(prefix))
+    notices: noticesOf(outcome, source).filter((notice) => notice.message.startsWith(prefix))
       .map((notice) => [text(source, notice.range), cause(notice.message)]),
   };
 }
@@ -504,8 +527,8 @@ test('Phase 4.2 finding and notice ranges are exact with CRLF and multi-line sta
     ['clickable-non-interactive', { startLine: 1, startCharacter: 0, endLine: 3, endCharacter: 15 }],
   ]);
   assert.equal(text(source, outcome.issues[0].range), '<div\r\n  (click)="go()"\r\n  tabindex="4">');
-  assert.deepEqual(outcome.notices[1].range, { startLine: 5, startCharacter: 0, endLine: 6, endCharacter: 14 });
-  assert.equal(text(source, outcome.notices[1].range), '<iframe\r\n  [title]="t">');
+  assert.deepEqual(noticesOf(outcome)[0].range, { startLine: 5, startCharacter: 0, endLine: 6, endCharacter: 14 });
+  assert.equal(text(source, noticesOf(outcome)[0].range), '<iframe\r\n  [title]="t">');
 });
 
 test('static markup gives the same Phase 4.2 findings on both routes, except documented exclusion differences', () => {
@@ -774,7 +797,7 @@ test('Phase 4.3 finding and notice ranges are exact with CRLF, surrogate pairs a
   assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]),
     [['button-name', { startLine: 0, startCharacter: 6, endLine: 2, endCharacter: 17 }]]);
   assert.equal(text(source, outcome.issues[0].range), '<button\r\n  type="button"\r\n  (click)="go()">');
-  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 3, startCharacter: 0, endLine: 3, endCharacter: 4 }]);
+  assert.deepEqual(noticesOf(outcome).map(({ range }) => range), [{ startLine: 3, startCharacter: 0, endLine: 3, endCharacter: 4 }]);
 });
 
 test('static markup gives the same Phase 4.3 findings on both routes', () => {
@@ -951,7 +974,7 @@ test('form-control-name is checked once in every branch, loop and fragment, with
   assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]),
     [['form-control-name', { startLine: 0, startCharacter: 6, endLine: 2, endCharacter: 26 }]]);
   assert.equal(text(multiline, outcome.issues[0].range), '<input\r\n  type="email"\r\n  formControlName="email">');
-  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 3, startCharacter: 0, endLine: 4, endCharacter: 24 }]);
+  assert.deepEqual(noticesOf(outcome).map(({ range }) => range), [{ startLine: 3, startCharacter: 0, endLine: 4, endCharacter: 24 }]);
 });
 
 test('static markup gives the same form-control-name findings on both routes', () => {
@@ -1132,7 +1155,7 @@ test('Phase 4.5 rules are checked once in every branch, loop and fragment, with 
   assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]),
     [['table-headers', { startLine: 1, startCharacter: 0, endLine: 2, endCharacter: 17 }]]);
   assert.equal(text(multiline, outcome.issues[0].range), '<table\r\n  class="totals">');
-  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 5, startCharacter: 0, endLine: 6, endCharacter: 11 }]);
+  assert.deepEqual(noticesOf(outcome).map(({ range }) => range), [{ startLine: 5, startCharacter: 0, endLine: 6, endCharacter: 11 }]);
 });
 
 test('static markup gives the same table-headers and media-captions findings on both routes, except documented differences', () => {
@@ -1184,11 +1207,10 @@ test('static markup gives the same table-headers and media-captions findings on 
 /** duplicate-id findings and notices as [start offset, cause] on single-line sources. */
 function duplicates(source) {
   const outcome = scan(source);
-  assert.equal(outcome.status, 'partial', source);
   const prefix = 'Duplicate Element ID not checked: depends on ';
   return {
     findings: outcome.issues.filter((issue) => issue.ruleId === 'duplicate-id').map((issue) => offset(source, issue.range.startLine, issue.range.startCharacter)),
-    notices: outcome.notices.slice(1).filter((notice) => notice.message.startsWith(prefix))
+    notices: noticesOf(outcome).filter((notice) => notice.message.startsWith(prefix))
       .map((notice) => [offset(source, notice.range.startLine, notice.range.startCharacter), notice.message.slice(prefix.length, -1)]),
   };
 }
@@ -1426,7 +1448,7 @@ test('Phase 4.6 finding and notice ranges are exact with CRLF, surrogate pairs a
     ['duplicate-id', { startLine: 4, startCharacter: 18, endLine: 5, endCharacter: 9 }],
   ]);
   assert.equal(text(source, outcome.issues[1].range), '<span\r\n  id="a">');
-  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 7, startCharacter: 0, endLine: 7, endCharacter: 4 }]);
+  assert.deepEqual(noticesOf(outcome).map(({ range }) => range), [{ startLine: 7, startCharacter: 0, endLine: 7, endCharacter: 4 }]);
 });
 
 test('static markup gives the same heading-order and duplicate-id findings on both routes, except documented differences', () => {
@@ -1491,7 +1513,6 @@ test('large templates with nested control flow give stable results (stress test,
 /** inline-text-contrast findings as [offset, token, ratio] and notices as [start tag, cause]. */
 function contrast(source) {
   const outcome = scan(source);
-  assert.equal(outcome.status, 'partial', source);
   const prefix = 'Inline Text Contrast Review not checked: depends on ';
   const cause = (message) => {
     const rest = message.slice(prefix.length, -1);
@@ -1501,7 +1522,7 @@ function contrast(source) {
     findings: outcome.issues.filter((issue) => issue.ruleId === 'inline-text-contrast').map((issue) => [
       offset(source, issue.range.startLine, issue.range.startCharacter), text(source, issue.range), /measures ([\d.]+):1/.exec(issue.message)[1],
     ]),
-    notices: outcome.notices.slice(1).filter((notice) => notice.message.startsWith(prefix)).map((notice) => [text(source, notice.range), cause(notice.message)]),
+    notices: noticesOf(outcome).filter((notice) => notice.message.startsWith(prefix)).map((notice) => [text(source, notice.range), cause(notice.message)]),
   };
 }
 const LOW = 'color:#aaa; background-color:#fff';
@@ -1631,12 +1652,14 @@ test('inline-text-contrast: ancestor styling, visibility exclusions and styleshe
     `<p style="${LOW}" hidden>Text</p>`,
     `<div hidden><p style="${LOW}">Text</p></div>`,
     `<p style="${LOW}" [hidden]="true">Text</p>`,
-    `<style>p { color: black }</style><p style="${LOW}">Text</p>`,
-    `@if (print) { <style>p { color: black }</style> }<p style="${LOW}">Text</p>`,
-    `<link rel="stylesheet" href="site.css"><p style="${LOW}">Text</p>`,
-    `<link rel="alternate StyleSheet" href="https://example.com/site.css"><p style="${LOW}">Text</p>`,
   ]);
+  // Phase 4.8: a stylesheet keeps the check from being evaluated; it is reported, not silently skipped.
+  const sheet = 'a stylesheet in this template, so contrast was not evaluated for 1 paragraph';
   contrastNotices([
+    [`<style>p { color: black }</style><p style="${LOW}">Text</p>`, sheet],
+    [`@if (print) { <style>p { color: black }</style> }<p style="${LOW}">Text</p>`, sheet],
+    [`<link rel="stylesheet" href="site.css"><p style="${LOW}">Text</p>`, sheet],
+    [`<link rel="alternate StyleSheet" href="https://example.com/site.css"><p style="${LOW}">Text</p>`, sheet],
     [`<div [style.opacity]="fade"><p style="${LOW}">Text</p></div>`, '[style.opacity]="fade" on <div>'],
     [`<div [style]="m"><p style="${LOW}">Text</p></div>`, '[style]="m" on <div>'],
     [`<div [ngStyle]="{ color: c }"><p style="${LOW}">Text</p></div>`, '[ngStyle]="{ color: c }" on <div>'],
@@ -1644,6 +1667,39 @@ test('inline-text-contrast: ancestor styling, visibility exclusions and styleshe
     [`<div [attr.hidden]="h"><p style="${LOW}">Text</p></div>`, '[attr.hidden]="h" on <div>'],
     [`<link [rel]="r" href="site.css"><p style="${LOW}">Text</p>`, '[rel]="r" on <link>'],
   ]);
+});
+
+test('inline-text-contrast: a stylesheet yields one consolidated notice covering every relevant paragraph', () => {
+  const source = [
+    '<style>p { color: black }</style>',
+    '<p>Plain text.</p>',
+    '<p style="color: red; background-color: #fff">Named colour.</p>',
+    '<div style="opacity: .5"><p style="color:#aaa; background-color:#fff">Styled ancestor.</p></div>',
+    '<p style="color:#aaa; background-color:#fff" hidden>Hidden.</p>',
+    '<p style="color:#aaa; background-color:#fff">Text <b>child</b></p>',
+    '<p style="color:#aaa; background-color:#fff" [hidden]="h">Maybe hidden.</p>',
+    '<p style="color:#aaa; background-color:#fff">Insufficient.</p>',
+    '<p style="color:#000; background-color:#fff">Sufficient.</p>',
+    '<p style="color:#aaa; background-color:#fff" [style.color]="c">Unresolved.</p>',
+  ].join('\n');
+  // Candidates: maybe hidden, insufficient, sufficient and unresolved. The notice sits on the first definite one.
+  assert.deepEqual(contrast(source), { findings: [], notices: [[
+    '<p style="color:#aaa; background-color:#fff">',
+    'a stylesheet in this template, so contrast was not evaluated for 4 paragraphs',
+  ]] });
+  assert.equal(noticesOf(scan(source), source)[0].range.startLine, 7);
+  // No relevant paragraph: no notice.
+  for (const quiet of [
+    '<style>p { color: black }</style><p>Plain</p><p style="color: red; background-color: #fff">Named</p>',
+    `<style>p { color: black }</style><p style="${LOW}" hidden>Hidden</p>`,
+    '<link rel="stylesheet" href="site.css"><img alt="">',
+  ]) assert.deepEqual(contrast(quiet), { findings: [], notices: [] }, quiet);
+  // A bound rel may load a stylesheet: one notice for the template, citing the binding.
+  assert.deepEqual(contrast(`<link [rel]="r" href="site.css"><p style="${LOW}">A</p><p style="color:#000; background-color:#fff">B</p>`),
+    { findings: [], notices: [[`<p style="${LOW}">`, '[rel]="r" on <link>']] });
+  // The HTML route is unchanged: the stylesheet disables the check silently.
+  assert.deepEqual(scanHtml(source).issues.filter(({ ruleId }) => ruleId === 'inline-text-contrast'), []);
+  assert.equal(scanHtml(source).status, 'analyzed');
 });
 
 test('inline-text-contrast is checked once in every branch, loop and fragment, with exact token ranges', () => {
@@ -1662,8 +1718,8 @@ test('inline-text-contrast is checked once in every branch, loop and fragment, w
   assert.deepEqual(outcome.issues.map(({ ruleId, range }) => [ruleId, range]),
     [['inline-text-contrast', { startLine: 2, startCharacter: 18, endLine: 2, endCharacter: 22 }]]);
   assert.equal(text(multiline, outcome.issues[0].range), '#bbb');
-  assert.deepEqual(outcome.notices.slice(1).map(({ range }) => range), [{ startLine: 4, startCharacter: 0, endLine: 5, endCharacter: 35 }]);
-  assert.equal(text(multiline, outcome.notices[1].range), '<p style="background-color:#fff;\r\n  color: #aaa" [style.opacity]="o">');
+  assert.deepEqual(noticesOf(outcome).map(({ range }) => range), [{ startLine: 4, startCharacter: 0, endLine: 5, endCharacter: 35 }]);
+  assert.equal(text(multiline, noticesOf(outcome)[0].range), '<p style="background-color:#fff;\r\n  color: #aaa" [style.opacity]="o">');
 });
 
 test('inline-text-contrast findings keep the token contract used by contrast fixes', () => {
@@ -1728,10 +1784,66 @@ test('static markup gives the same inline-text-contrast findings on both routes,
     [`<div runat="server"><p style="${LOW}">Text</p></div>`, [], ['inline-text-contrast']],
     // The HTML route reads {{ msg }} as literal text; on Angular it is a runtime value (notice).
     [`<p style="${LOW}">{{ msg }}</p>`, ['inline-text-contrast'], []],
-    // Pre-existing for every Angular rule (recorded for Phase 4.8): native <template> content is checked on Angular.
-    [`<template><p style="${LOW}">Text</p></template>`, [], ['inline-text-contrast']],
   ]) {
     assert.deepEqual(found(scanHtml(source)), html, source);
     assert.deepEqual(found(scan(source)), angular, source);
+  }
+});
+
+test('native <template> content is inert on both routes; ng-template and SVG templates are still analyzed', () => {
+  const ruleIds = (outcome) => outcome.issues.map(({ ruleId }) => ruleId);
+  // Each pair: [source, rules reported on both routes]. Content inside <template> neither reports nor
+  // satisfies anything: no ids, labels, names, headings, header cells, caption tracks or contrast text.
+  for (const [source, expected] of [
+    ['<div id="a"></div><template><span id="a"></span></template>', []],
+    ['<template id="t"></template><div id="t"></div>', ['duplicate-id']],
+    ['<template><label for="q">Query</label></template><input id="q">', ['form-control-name']],
+    ['<h1>T</h1><template><h2>X</h2></template><h3>Y</h3>', ['heading-order']],
+    ['<table><tr><td>x</td></tr><template><tr><th>H</th></tr></template></table>', ['table-headers']],
+    ['<video><template><track kind="captions"></template></video>', ['media-captions']],
+    ['<button><template>Save</template></button>', ['button-name']],
+    ['<template><img><a href="/x"></a><div (click)="go()"></div><iframe></iframe></template>', []],
+    [`<template><p style="${LOW}">Text</p></template>`, []],
+    [`<p style="${LOW}">Text<template>x</template></p>`, []],
+    ['<template>@if (a) { <img> } <ng-content></ng-content></template><TEMPLATE><img></TEMPLATE>', []],
+  ]) {
+    const angular = scan(source);
+    assert.deepEqual(ruleIds(angular), expected, source);
+    assert.deepEqual(noticesOf(angular, source), [], source);
+    assert.deepEqual(ruleIds(scanHtml(source)), expected, source);
+  }
+  // A template's own attributes still count, and ranges are exact.
+  const own = scan('<p>😀</p>\r\n<template\r\n  id="t"><img></template><div id="t"></div>');
+  assert.deepEqual(own.issues.map(({ ruleId, range }) => [ruleId, range]),
+    [['duplicate-id', { startLine: 2, startCharacter: 25, endLine: 2, endCharacter: 37 }]]);
+  // ng-template and SVG <template> content is analyzed as before.
+  assert.deepEqual(ruleIds(scan('<ng-template><img></ng-template>')), ['image-text-alternative']);
+  assert.deepEqual(ruleIds(scan('<svg><template><a href="/x"></a></template></svg><img>')), ['image-text-alternative']);
+});
+
+test('form-control-name label index: every association path is kept, deduplicated and in source order', () => {
+  const rule = 'form-control-name';
+  for (const [source, findings, notices] of [
+    // Several labels share one `for`: any naming label names the control.
+    ['<label for="a"></label><label for="a">Name</label><input id="a">', [], []],
+    ['<label for="a"></label><input id="a">', ['<input id="a">'], []],
+    // Empty and differently spaced `for` values never match (exact matching, as on HTML).
+    ['<label for="">Empty</label><input id="">', ['<input id="">'], []],
+    ['<label for=" a">Name</label><input id="a">', ['<input id="a">'], []],
+    // A wrapping label whose `for` names another control does not label the wrapped one.
+    ['<label for="b">Wrap <input id="a"></label>', ['<input id="a">'], []],
+    // Unresolved `for` with a known id, and a known `for` with an unresolved id, stay undecided.
+    ['<label [for]="f">Name</label><input id="a">', [], [['<input id="a">', '[for]="f" on <label>']]],
+    ['<label for="a">Name</label><input [id]="d">', [], [['<input [id]="d">', '[id]="d"']]],
+    // Without an id, an unresolved `for` cannot reach the control.
+    ['<label [for]="f">Name</label><input>', ['<input>'], []],
+    // A wrapping label with an unresolved `for` is reached once, through both index paths.
+    ['<label [for]="f">Wrap <input id="a"></label>', [], [['<input id="a">', '[for]="f" on <label>']]],
+    // The cached naming of a label is never reused for the control it wraps (whose own content is skipped).
+    ['<input id="b"><label [for]="f"><input id="a"></label>', ['<input id="a">'], [['<input id="b">', '[for]="f" on <label>']]],
+    // Mutually exclusive branches never associate.
+    ['@if (x) { <label for="a">Name</label> } @else { <input id="a"> }', ['<input id="a">'], []],
+  ]) {
+    assert.deepEqual(forRule(source, rule), { findings, notices }, source);
   }
 });

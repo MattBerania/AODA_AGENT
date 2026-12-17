@@ -88,6 +88,7 @@ const expected = {
   '/repo/workspace/src/app/reports/reports.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/outline/outline.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/src/app/status/status.component.html': 'angular:convention:/repo/workspace/angular.json',
+  '/repo/workspace/src/app/replies/replies.component.html': 'angular:convention:/repo/workspace/angular.json',
   '/repo/workspace/projects/admin/src/app/panel.html': 'angular:templateUrl:/repo/workspace/projects/admin/src/app/admin-panel.ts',
   '/repo/workspace/nested/apps/widget/src/widget.component.html': 'angular:convention:/repo/workspace/nested/angular.json',
   '/repo/workspace/src/index.html': 'html',
@@ -334,8 +335,11 @@ test('current-file and repository scanning classify every fixture consistently; 
     assert.deepEqual(current.notices, fromRepository.notices, document.uri.toString());
     const path = document.uri.path;
     if (expected[path]?.startsWith('angular')) {
-      assert.equal(current.status, 'partial', path);
-      assert.match(current.reason, /Static analysis completed for aria-hidden-focusable, tabindex-positive, clickable-non-interactive, empty-heading, table-headers, media-captions, inline-text-contrast, image-text-alternative, button-name, link-name, iframe-name, form-control-name, heading-order, duplicate-id\. Other checks are not yet available for Angular templates, so coverage is incomplete\./);
+      // Phase 4.8: analyzed when every applicable check is decided; partial (with decision notices) otherwise.
+      const undecided = ['app', 'gallery', 'interactions', 'naming', 'forms', 'reports', 'outline', 'status', 'replies', 'widget'].some((name) => path.endsWith(`/${name}.component.html`));
+      assert.equal(current.status, undecided ? 'partial' : 'analyzed', path);
+      if (undecided) assert.match(current.reason, /^Angular component template \(.+\)\. \d+ checks? could not be decided by static analysis\.$/);
+      else assert.equal(current.notices, undefined, path);
       assert.equal(host.collection.entries.get(document.uri).length, current.issues.length, path);
     } else {
       assert.notEqual(current.status, 'skipped', path);
@@ -346,7 +350,7 @@ test('current-file and repository scanning classify every fixture consistently; 
   const gallery = repository.outcomes[galleryPosition];
   assert.deepEqual(gallery.issues.map(({ ruleId, range }) => [ruleId, range]),
     [['image-text-alternative', { startLine: 2, startCharacter: 2, endLine: 2, endCharacter: 23 }]]);
-  assert.deepEqual(gallery.notices.slice(1).map(({ message, range }) => [message, range]), [[
+  assert.deepEqual(gallery.notices.map(({ message, range }) => [message, range]), [[
     'Image Text Alternative not checked: depends on the runtime value of [attr.alt]="emptyText".',
     { startLine: 6, startCharacter: 4, endLine: 6, endCharacter: 56 },
   ]]);
@@ -358,7 +362,7 @@ test('current-file and repository scanning classify every fixture consistently; 
   assert.deepEqual(interactions.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [
     ['iframe-name', 1], ['tabindex-positive', 3], ['clickable-non-interactive', 3], ['aria-hidden-focusable', 5],
   ]);
-  assert.deepEqual(interactions.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+  assert.deepEqual(interactions.notices.map(({ message, range }) => [message, range.startLine]), [
     ['iframe Accessible Name not checked: depends on the runtime value of [title]="mapTitle".', 2],
     ['Focusable Element Hidden from Assistive Tech not checked: depends on the runtime value of [attr.aria-hidden]="hideHelp".', 6],
   ]);
@@ -367,7 +371,7 @@ test('current-file and repository scanning classify every fixture consistently; 
   assert.deepEqual(naming.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [
     ['empty-heading', 1], ['button-name', 3], ['link-name', 6], ['link-name', 8],
   ]);
-  assert.deepEqual(naming.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+  assert.deepEqual(naming.notices.map(({ message, range }) => [message, range.startLine]), [
     ['Empty Heading not checked: depends on the runtime value of {{ title }}.', 2],
     ['Button Accessible Name not checked: depends on the content of <mat-icon>.', 4],
     ['Link Accessible Name not checked: depends on the runtime value of [alt]="userName" on <img>.', 9],
@@ -379,7 +383,7 @@ test('current-file and repository scanning classify every fixture consistently; 
   assert.deepEqual(forms.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [
     ['form-control-name', 1], ['form-control-name', 6], ['form-control-name', 9],
   ]);
-  assert.deepEqual(forms.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+  assert.deepEqual(forms.notices.map(({ message, range }) => [message, range.startLine]), [
     // The unresolved id could also match the conditional `alias` label, so both sources are cited.
     ['Form Control Accessible Name not checked: depends on the runtime value of [id]="countryId" and 1 more.', 7],
     // Phase 4.6: the only dynamic id may collide with the template's static ids (one consolidated notice).
@@ -393,7 +397,7 @@ test('current-file and repository scanning classify every fixture consistently; 
   assert.deepEqual(reports.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [
     ['table-headers', 1], ['media-captions', 22],
   ]);
-  assert.deepEqual(reports.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+  assert.deepEqual(reports.notices.map(({ message, range }) => [message, range.startLine]), [
     ['Data Table Missing Headers not checked: depends on a conditional header cell (*ngIf="showHeader").', 10],
     ['Data Table Missing Headers not checked: depends on a header cell in a template fragment (*matHeaderCellDef) and 1 more.', 14],
     ['Video Missing Captions Track not checked: depends on the runtime value of [kind]="demoKind" on <track>.', 24],
@@ -402,7 +406,7 @@ test('current-file and repository scanning classify every fixture consistently; 
   // The outline fixture exercises heading-order and duplicate-id (zero-based lines).
   const outline = repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith('/outline.component.html'))];
   assert.deepEqual(outline.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [['heading-order', 2], ['duplicate-id', 12]]);
-  assert.deepEqual(outline.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+  assert.deepEqual(outline.notices.map(({ message, range }) => [message, range.startLine]), [
     ['Heading Hierarchy Order not checked: depends on a conditional <h2> (@if (showSummary)).', 6],
     ['Heading Hierarchy Order not checked: depends on the content of <app-filters>.', 10],
     ['Duplicate Element ID not checked: depends on an id repeated by @for (approvers).', 14],
@@ -416,12 +420,21 @@ test('current-file and repository scanning classify every fixture consistently; 
     ['inline-text-contrast', { startLine: 7, startCharacter: 19, endLine: 7, endCharacter: 26 }],
   ]);
   assert.match(status.issues[1].message, /^Declared foreground #aaaaaa on background #ffffff measures 2\.32:1\. /);
-  assert.deepEqual(status.notices.slice(1).map(({ message, range }) => [message, range.startLine]), [
+  assert.deepEqual(status.notices.map(({ message, range }) => [message, range.startLine]), [
     ['Inline Text Contrast Review not checked: depends on the runtime value of [style.color]="statusColour".', 4],
     ['Inline Text Contrast Review not checked: depends on the runtime value of {{ statusMessage }}.', 5],
     ['Inline Text Contrast Review not checked: depends on the runtime value of [hidden]="collapsed".', 6],
     ['Inline Text Contrast Review not checked: depends on the runtime value of [ngStyle]="{ \'background-color\': theme.background }".', 8],
     ['Inline Text Contrast Review not checked: depends on the runtime value of [style.opacity]="fade" on <div>.', 10],
+  ]);
+  // The replies fixture exercises native <template> content and the stylesheet notice (Phase 4.8, zero-based lines).
+  const replies = repository.outcomes[documents.findIndex((document) => document.uri.path.endsWith('/replies.component.html'))];
+  assert.deepEqual(replies.issues.map(({ ruleId, range }) => [ruleId, range]), [
+    // The label inside <template> is inert, so the search input is unlabelled.
+    ['form-control-name', { startLine: 10, startCharacter: 2, endLine: 10, endCharacter: 34 }],
+  ]);
+  assert.deepEqual(replies.notices.map(({ message, range }) => [message, range.startLine]), [
+    ['Inline Text Contrast Review not checked: depends on a stylesheet in this template, so contrast was not evaluated for 2 paragraphs.', 8],
   ]);
   const razorOutcome = repository.outcomes.at(-1);
   assert.deepEqual(razorOutcome.issues, scanAccessibilityOutcome(razor, 'file:///repo/workspace/Views/contact.cshtml').issues);
@@ -492,4 +505,133 @@ test('the repository command waits for the template index before discovery', asy
   assert.match(result.outcomes[0].reason, /referenced by templateUrl/);
   assert.match(messages.warning[0], /summary-view\.html: Angular component template/);
   index.dispose();
+});
+
+test('application entry pages stay on the HTML route, where the document-level rules run', async () => {
+  const { api } = makeIndexApi();
+  const index = createAngularTemplateIndex(api);
+  await index.ready();
+  const path = '/repo/workspace/src/index.html';
+  const classification = index.classify(uri(path));
+  assert.equal(classification.kind, 'html');
+  // An in-memory variant of the entry page that the document-level rules flag.
+  const source = '<!doctype html><html><head><meta name="viewport" content="user-scalable=no"></head><body><app-root></app-root></body></html>';
+  const outcome = scanAccessibilityOutcome(source, 'file://' + path, { template: classification });
+  assert.deepEqual(outcome, scanAccessibilityOutcome(source, 'file://' + path));
+  const rules = outcome.issues.map(({ ruleId }) => ruleId);
+  for (const ruleId of ['document-language', 'meta-viewport-zoom']) assert.ok(rules.includes(ruleId), ruleId);
+  index.dispose();
+});
+
+const { SCAN_DEBOUNCE_MS } = require('../dist/currentPageScanning.js');
+const { createFixProposals } = require('../dist/fixProposals.js');
+
+/**
+ * An Angular template in the real current-page scanner, scan store and fix proposal workflow
+ * (`createFixProposals`). Only VS Code's document and edit APIs, classification and Copilot are simulated.
+ * The test enables mock timers, so debounced rescans run only when it ticks them.
+ */
+async function angularFixHost(t, source) {
+  const compiler = createAngularCompilerLoader();
+  await compiler.load();
+  const templates = {
+    classify: () => ({ kind: 'angular', evidence: 'templateUrl', source: '/repo/src/app/demo.component.ts' }),
+    onDidChange: () => ({ dispose() {} }),
+    takeReclassified: () => [],
+  };
+  const document = makeDocument(source, 'file:///repo/src/app/demo.component.html');
+  const host = makeHost(document, true, templates, compiler);
+  host.api.workspace.openTextDocument = async () => document;
+  host.api.WorkspaceEdit = class { replace(target, range, text) { Object.assign(this, { target, range, text }); } };
+  host.api.workspace.applyEdit = async (edit) => {
+    const before = document.getText();
+    host.edit(before.slice(0, document.offsetAt(edit.range.start)) + edit.text + before.slice(document.offsetAt(edit.range.end)), document);
+    return true;
+  };
+  host.run();
+  t.after(() => { for (const subscription of host.context.subscriptions) subscription.dispose(); });
+  return {
+    host, document,
+    /** Review and approve Copilot's `replacement` for the first finding of `ruleId`, as the Agent does. */
+    async fix(ruleId, replacement) {
+      const issue = host.integration.getLatestScan().issues.find((finding) => finding.ruleId === ruleId);
+      assert.ok(issue, ruleId);
+      const proposals = createFixProposals(host.api, host.integration, async () => replacement);
+      const review = await proposals.generate(issue.id, document.version);
+      if (review.status !== 'ready') return { review };
+      return { review, result: await proposals.approve(review.proposalId), scan: host.integration.getLatestScan() };
+    },
+  };
+}
+
+test('automatic rescans move an Angular template between analyzed and partial', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const source = '<h1>Approvals</h1>\n<img src="logo.png">';
+  const { host, document } = await angularFixHost(t, source);
+  assert.equal(host.integration.getLatestScan().status, 'analyzed');
+  assert.equal(host.collection.entries.get(document.uri).length, 1);
+  host.edit(source + '\n<img [attr.alt]="caption">');
+  t.mock.timers.tick(SCAN_DEBOUNCE_MS);
+  const partial = host.integration.getLatestScan();
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.notices.length, 1);
+  assert.equal(partial.notices[0].range.startLine, 2);
+  // Notices never reach Problems; the confirmed finding stays.
+  assert.equal(host.collection.entries.get(document.uri).length, 1);
+  host.edit(source);
+  t.mock.timers.tick(SCAN_DEBOUNCE_MS);
+  assert.equal(host.integration.getLatestScan().status, 'analyzed');
+  assert.equal(host.integration.getLatestScan().notices, undefined);
+});
+
+test('Angular remediation verification: the real fix workflow on analyzed and partial templates', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // A supported fix removes the finding from an analyzed rescan: verified.
+  let session = await angularFixHost(t, '<img src="a.png">');
+  let { result, scan } = await session.fix('image-text-alternative', '<img src="a.png" alt="Company logo">');
+  assert.equal(result.status, 'verified');
+  assert.equal(scan.status, 'analyzed');
+
+  // A change that leaves the finding in place: applied, not verified.
+  session = await angularFixHost(t, '<img src="a.png">');
+  ({ result } = await session.fix('image-text-alternative', '<img src="b.png">'));
+  assert.equal(result.status, 'applied');
+  assert.match(result.message, /still reports this finding/);
+
+  // A change that turns the finding into an undecided check: the rescan is partial, so it is not verified.
+  session = await angularFixHost(t, '<img src="a.png">');
+  ({ result, scan } = await session.fix('image-text-alternative', '<img src="a.png" [attr.alt]="caption">'));
+  assert.equal(result.status, 'applied');
+  assert.match(result.message, /Target scan partial\. Fix verification requires complete analysis/);
+  assert.deepEqual(scan.issues, []);
+  assert.equal(scan.notices.length, 1);
+
+  // A static attribute that an Angular binding overrides does not take effect: the finding remains.
+  session = await angularFixHost(t, '<img src="a.png" [attr.alt]="null">');
+  ({ result } = await session.fix('image-text-alternative', '<img src="a.png" alt="Logo" [attr.alt]="null">'));
+  assert.equal(result.status, 'applied');
+  assert.match(result.message, /still reports this finding/);
+
+  // A constant Angular style binding: the hex token inside the literal is replaced and verified.
+  session = await angularFixHost(t, '<p [style.color]="\'#aaa\'" style="background-color:#fff">Text</p>');
+  ({ result } = await session.fix('inline-text-contrast', '#595959'));
+  assert.equal(result.status, 'verified');
+  assert.equal(session.document.getText(), '<p [style.color]="\'#595959\'" style="background-color:#fff">Text</p>');
+  // Contrast proposals are limited to hex colours, so a fix cannot move the colour outside the measured formats.
+  session = await angularFixHost(t, '<p style="color:#aaa; background-color:#fff">Text</p>');
+  assert.equal((await session.fix('inline-text-contrast', 'gray')).review.status, 'rejected');
+
+  // A valid fix in a template that has an unrelated undecided check is applied but not verified.
+  session = await angularFixHost(t, '<img src="a.png"><button>{{ label }}</button>');
+  ({ result } = await session.fix('image-text-alternative', '<img src="a.png" alt="Logo">'));
+  assert.equal(result.status, 'applied');
+  assert.match(result.message, /Target scan partial/);
+
+  // Known limitation (Phase 5 integration item): a change that moves the construct outside the detector's
+  // supported scope also removes the finding, and the workflow reports it as verified. Any role makes a
+  // button "possibly named", so this button is still unnamed but no longer checked.
+  session = await angularFixHost(t, '<button type="button"></button>');
+  ({ result, scan } = await session.fix('button-name', '<button type="button" role="presentation">'));
+  assert.equal(result.status, 'verified');
+  assert.equal(scan.status, 'analyzed');
 });
