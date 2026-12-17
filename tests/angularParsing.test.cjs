@@ -354,3 +354,27 @@ test('current-page results recorded while the compiler loads are refreshed once 
   assert.deepEqual(host.messages.error, []);
   for (const subscription of host.context.subscriptions) subscription.dispose();
 });
+
+test('a page deleted while the compiler loads is not rescanned when loading finishes', async () => {
+  let release;
+  const compiler = createAngularCompilerLoader(() => new Promise((resolve) => { release = resolve; }));
+  const templates = {
+    classify: () => template, takeReclassified: () => [], onDidChange: () => ({ dispose() {} }), forget: () => {},
+  };
+  const active = makeDocument('<img src="x.png">', fileUri);
+  const host = makeHost(active, true, templates, compiler);
+  host.integration.refreshCurrentPage();
+  assert.match(host.integration.getLatestScan().reason, /still loading/);
+  // Deleted outside VS Code; the editor still holds the buffer and stays active.
+  host.events.watcherDeleted.fire(host.api.Uri.parse(fileUri));
+  assert.equal(host.integration.getLatestScan(), undefined);
+  release(ng);
+  await compiler.load();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(host.integration.getLatestScan(), undefined);
+  assert.equal(host.results.getSnapshot(fileUri), undefined);
+  assert.equal(host.collection.entries.size, 0);
+  // A later explicit scan of the open buffer is a new request and still runs.
+  assert.equal(host.integration.refreshCurrentPage().status, 'analyzed');
+  for (const subscription of host.context.subscriptions) subscription.dispose();
+});

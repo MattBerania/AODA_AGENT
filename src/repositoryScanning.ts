@@ -19,45 +19,59 @@ export async function scanRepositoryFiles(
   results?: ScanResults,
   templates?: AngularTemplateIndex,
   compiler?: AngularCompilerLoader,
+  /** Removals recorded since discovery; by default, since this call. */
+  removals?: { has(fileUri: string): boolean },
 ): Promise<RepositoryScanResult> {
   const snapshots: ScanSnapshot[] = [];
   const failures: { fileUri: string; message: string }[] = [];
   const outcomes: (ScanOutcome & { fileUri: string })[] = [];
-  for (const uri of files) {
-    const token = results?.begin(uri.toString());
-    let document: VSCode.TextDocument | undefined;
-    try {
-      document = await api.workspace.openTextDocument(uri);
-      if (results && !results.isCurrent(uri.toString(), token!)) {
-        outcomes.push({ fileUri: uri.toString(), status: "skipped", issues: [], reason: "Superseded by a newer scan or source change." });
+  const ownRemovals = removals ? undefined : results?.trackRemovals();
+  const removed = removals ?? ownRemovals;
+  try {
+    for (const uri of files) {
+      // An open editor can still hold a deleted file's buffer, so opening it would succeed.
+      if (removed?.has(uri.toString())) {
+        outcomes.push({ fileUri: uri.toString(), status: "skipped", issues: [], reason: "Deleted or renamed during the repository scan." });
         continue;
       }
-      const version = document.version;
-      const outcome = scanAccessibilityOutcome(document.getText(), document.uri.toString(),
-        { template: templates?.classify(document.uri), angularCompiler: compiler?.state() });
-      if (document.isClosed || document.version !== version) {
-        outcomes.push({ fileUri: uri.toString(), status: "skipped", issues: [], reason: "Document changed or closed during analysis." });
-        continue;
+      const token = results?.begin(uri.toString());
+      let document: VSCode.TextDocument | undefined;
+      try {
+        document = await api.workspace.openTextDocument(uri);
+        // A source change, newer scan, deletion or rename drops the token while the open is pending.
+        if (results && !results.isCurrent(uri.toString(), token!)) {
+          outcomes.push({ fileUri: uri.toString(), status: "skipped", issues: [], reason: "Superseded by a newer scan or source change." });
+          continue;
+        }
+        const version = document.version;
+        const outcome = scanAccessibilityOutcome(document.getText(), document.uri.toString(),
+          { template: templates?.classify(document.uri), angularCompiler: compiler?.state() });
+        if (document.isClosed || document.version !== version) {
+          outcomes.push({ fileUri: uri.toString(), status: "skipped", issues: [], reason: "Document changed or closed during analysis." });
+          continue;
+        }
+        if (outcome.status === "failed") throw new Error(outcome.reason);
+        snapshots.push(results ? results.set(document, outcome) : {
+          fileUri: document.uri.toString(),
+          documentVersion: document.version,
+          ...outcome,
+        });
+        outcomes.push({ ...outcome, fileUri: uri.toString() });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "Unexpected file scan error.";
+        if (results && results.isCurrent(uri.toString(), token!)) {
+          if (document) results.set(document, { status: "failed", issues: [], reason });
+          else results.remove(uri.toString());
+        }
+        outcomes.push({ fileUri: uri.toString(), status: "failed", issues: [], reason });
+        failures.push({
+          fileUri: uri.toString(),
+          message: error instanceof Error ? error.message : "Unexpected file scan error.",
+        });
       }
-      if (outcome.status === "failed") throw new Error(outcome.reason);
-      snapshots.push(results ? results.set(document, outcome) : {
-        fileUri: document.uri.toString(),
-        documentVersion: document.version,
-        ...outcome,
-      });
-      outcomes.push({ ...outcome, fileUri: uri.toString() });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "Unexpected file scan error.";
-      if (results && results.isCurrent(uri.toString(), token!)) {
-        if (document) results.set(document, { status: "failed", issues: [], reason });
-        else results.remove(uri.toString());
-      }
-      outcomes.push({ fileUri: uri.toString(), status: "failed", issues: [], reason });
-      failures.push({
-        fileUri: uri.toString(),
-        message: error instanceof Error ? error.message : "Unexpected file scan error.",
-      });
     }
+  } finally {
+    ownRemovals?.dispose();
   }
   return { snapshots, failures, outcomes };
 }
@@ -99,6 +113,8 @@ export function registerRepositoryScanning(
       }
 
       running = true;
+      // Started before discovery, so a file deleted or renamed after it is found is not reopened.
+      const removals = results?.trackRemovals();
       try {
         // Classification must be complete so Angular templates are not scanned as HTML,
         // and the compiler load must settle so templates are not skipped as still loading.
@@ -110,7 +126,7 @@ export function registerRepositoryScanning(
           if (!currentFiles.has(fileUri)) results?.remove(fileUri);
         }
         previousFiles = currentFiles;
-        const result = await scanRepositoryFiles(api, files, results, templates, compiler);
+        const result = await scanRepositoryFiles(api, files, results, templates, compiler, removals);
         const analyzed = result.outcomes.filter((entry) => entry.status === "analyzed").length;
         const partial = result.outcomes.filter((entry): entry is Extract<typeof entry, { status: "partial" }> => entry.status === "partial");
         const skipped = result.outcomes.filter((entry) => entry.status === "skipped").length;
@@ -147,6 +163,7 @@ export function registerRepositoryScanning(
         );
         return undefined;
       } finally {
+        removals?.dispose();
         running = false;
       }
     },

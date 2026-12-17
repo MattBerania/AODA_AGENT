@@ -166,6 +166,14 @@ export function registerCurrentPageScanning(
   if (templates) context.subscriptions.push(templates.onDidChange(() => {
     if (!disposed) refreshStale(templates.takeReclassified());
   }));
+  // Work queued for a deleted or renamed file must not publish results for its old URI.
+  if (workspaceResults) context.subscriptions.push(workspaceResults.onDidRemoveFiles((removal) => {
+    if (scheduledDocument && removal.covers(scheduledDocument.uri.toString())) cancelPendingScan();
+    for (const fileUri of awaitingCompiler) {
+      if (removal.covers(fileUri)) awaitingCompiler.delete(fileUri);
+    }
+    templates?.forget((fileUri) => removal.covers(fileUri));
+  }));
   // Results recorded while the compiler was loading are stale once it settles.
   void compiler?.load().then(() => {
     if (disposed) return;

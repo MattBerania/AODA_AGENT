@@ -635,3 +635,117 @@ test('Angular remediation verification: the real fix workflow on analyzed and pa
   assert.equal(result.status, 'verified');
   assert.equal(scan.status, 'analyzed');
 });
+
+test('a deleted template is forgotten by the index, so a later reclassification cannot rescan its old URI', async (t) => {
+  const fixtures = loadFixtures();
+  const { api, files, watchers } = makeIndexApi(fixtures);
+  const index = createAngularTemplateIndex(api);
+  await index.ready();
+  const path = '/repo/workspace/src/app/approvals/summary-view.html';
+  const active = makeDocument(fixtures.get(path), 'file://' + path);
+  const host = makeHost(active, true, index);
+  t.after(() => { for (const subscription of host.context.subscriptions) subscription.dispose(); index.dispose(); });
+  host.integration.refreshCurrentPage();
+  assert.match(host.integration.getLatestScan().reason, /referenced by templateUrl in approval-summary\.ts/);
+  // Deleted outside VS Code; the editor still holds the buffer and stays active.
+  host.events.watcherDeleted.fire(host.api.Uri.parse('file://' + path));
+  // Its component stops referencing it, which changes the remembered classification of the old URI.
+  files.set('/repo/workspace/src/app/approvals/approval-summary.ts', '@Component({ selector: "app-approval-summary" }) class ApprovalSummary {}');
+  const changed = nextChange(index);
+  watchers.get('**/*.ts').change.fire(uri('/repo/workspace/src/app/approvals/approval-summary.ts'));
+  await changed;
+  assert.equal(host.integration.getLatestScan(), undefined);
+  assert.equal(host.results.getSnapshot(active.uri.toString()), undefined);
+  assert.equal(host.collection.entries.size, 0);
+});
+
+test('removing the last templateUrl reference moves the active template to the HTML route', async (t) => {
+  const fixtures = loadFixtures();
+  const { api, files, watchers } = makeIndexApi(fixtures);
+  const index = createAngularTemplateIndex(api);
+  await index.ready();
+  const compiler = createAngularCompilerLoader();
+  await compiler.load();
+  const path = '/repo/workspace/src/app/approvals/summary-view.html';
+  const active = makeDocument(fixtures.get(path), 'file://' + path);
+  const host = makeHost(active, true, index, compiler);
+  t.after(() => { for (const subscription of host.context.subscriptions) subscription.dispose(); index.dispose(); });
+  host.integration.refreshCurrentPage();
+  // Angular route: [alt]="status" makes alt present, so there is no finding.
+  assert.deepEqual([host.integration.getLatestScan().status, host.integration.getLatestScan().issues.length], ['analyzed', 0]);
+  assert.equal(host.collection.entries.get(active.uri).length, 0);
+
+  files.set('/repo/workspace/src/app/approvals/approval-summary.ts', '@Component({ selector: "app-approval-summary" }) class ApprovalSummary {}');
+  const changed = nextChange(index);
+  watchers.get('**/*.ts').change.fire(uri('/repo/workspace/src/app/approvals/approval-summary.ts'));
+  await changed;
+  // No reference and no *.component.html name: the HTML route, which reads [alt] literally (documented limitation).
+  const html = host.integration.getLatestScan();
+  assert.deepEqual(html, { ...scanAccessibilityOutcome(fixtures.get(path), active.uri.toString()), fileUri: active.uri.toString(), documentVersion: 1 });
+  assert.deepEqual(html.issues.map(({ ruleId, range }) => [ruleId, range.startLine]), [['image-text-alternative', 2]]);
+  assert.equal(host.collection.entries.get(active.uri).length, 1);
+  assert.deepEqual(host.messages.error, []);
+});
+
+test('automatic rescans move an Angular template through a parse error and back', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const source = '<h1>Approvals</h1>\n<img src="logo.png">';
+  const { host, document } = await angularFixHost(t, source);
+  const before = host.integration.getLatestScan();
+  assert.deepEqual([before.status, before.issues.length], ['analyzed', 1]);
+  host.edit(source + '\n<div><span></div>');
+  // The edit invalidates findings immediately, before the debounced rescan.
+  assert.equal(host.collection.entries.has(document.uri), false);
+  assert.equal(host.integration.getIssueContext(before.issues[0].id), undefined);
+  t.mock.timers.tick(SCAN_DEBOUNCE_MS);
+  const skipped = host.integration.getLatestScan();
+  assert.equal(skipped.status, 'skipped');
+  assert.match(skipped.reason, /Angular template parse error at line 3, column 12: Unexpected closing tag "div"/);
+  assert.deepEqual(host.collection.entries.get(document.uri), [], 'a skipped template keeps no stale Problems entries');
+  host.edit(source);
+  t.mock.timers.tick(SCAN_DEBOUNCE_MS);
+  const after = host.integration.getLatestScan();
+  assert.deepEqual([after.status, after.issues.map(({ range }) => range)], ['analyzed', before.issues.map(({ range }) => range)]);
+  assert.equal(host.collection.entries.get(document.uri).length, 1);
+  assert.equal(host.integration.getIssueContext(after.issues[0].id).documentVersion, document.version);
+});
+
+test('Angular repository scans isolate parse errors and parser failures from other files', async (t) => {
+  const ready = await createAngularCompilerLoader().load();
+  const parse = ready.compiler.parseTemplate;
+  // A parser defect on one template: the scanner reports it as failed for that file only.
+  const compiler = { state: () => ({ ...ready, compiler: { ...ready.compiler,
+    parseTemplate: (source, ...rest) => { if (source.includes('defect')) throw new Error('internal parser failure'); return parse(source, ...rest); } } }) };
+  const angular = { kind: 'angular', evidence: 'convention', source: '/repo/angular.json' };
+  const templates = { classify: (target) => (/\.component\.html$/.test(target.path) ? angular : { kind: 'html' }) };
+  const documents = [
+    makeDocument('<div><span></div>', 'file:///repo/src/app/broken.component.html'),
+    makeDocument('<p>defect</p>', 'file:///repo/src/app/defect.component.html'),
+    makeDocument('<img src="a.png">', 'file:///repo/src/app/valid.component.html'),
+    makeDocument('<button></button>', 'file:///repo/src/help.html'),
+  ];
+  const host = makeHost(undefined, true);
+  t.after(() => { for (const subscription of host.context.subscriptions) subscription.dispose(); });
+  const result = await scanRepositoryFiles({ workspace: { openTextDocument: async (target) => documents.find((document) => document.uri === target) } },
+    documents.map((document) => document.uri), host.results, templates, compiler);
+  assert.deepEqual(result.outcomes.map(({ status }) => status), ['skipped', 'failed', 'analyzed', 'analyzed']);
+  assert.match(result.outcomes[0].reason, /Angular template parse error at line 1, column 12/);
+  assert.deepEqual(result.failures, [{ fileUri: 'file:///repo/src/app/defect.component.html', message: 'internal parser failure' }]);
+  assert.equal(host.results.getSnapshot('file:///repo/src/app/defect.component.html').status, 'failed');
+  assert.deepEqual(documents.map((document) => host.collection.entries.get(document.uri)?.length), [0, 0, 1, 1]);
+  assert.deepEqual(result.snapshots.flatMap(({ issues }) => issues.map(({ ruleId }) => ruleId)), ['image-text-alternative', 'button-name']);
+});
+
+test('stored Angular findings keep their exact source text, including CRLF start tags and binding tokens', async (t) => {
+  const source = '<p>😀</p>\r\n<img\r\n  [attr.alt]="null"\r\n  src="a.png">\r\n<p [style.color]="\'#aaa\'" style="background-color:#fff">Text</p>';
+  const { host, document } = await angularFixHost(t, source);
+  const scan = host.integration.getLatestScan();
+  assert.equal(scan.status, 'analyzed');
+  assert.deepEqual(scan.issues.map((issue) => [issue.ruleId, host.integration.getIssueContext(issue.id).originalText]), [
+    ['image-text-alternative', '<img\r\n  [attr.alt]="null"\r\n  src="a.png">'],
+    ['inline-text-contrast', '#aaa'],
+  ]);
+  const diagnostics = host.collection.entries.get(document.uri);
+  assert.deepEqual(diagnostics.map(({ range }) => document.getText(range)), ['<img\r\n  [attr.alt]="null"\r\n  src="a.png">', '#aaa']);
+  assert.deepEqual(diagnostics.map(({ code }) => code), ['image-text-alternative', 'inline-text-contrast']);
+});

@@ -148,6 +148,8 @@ export interface AngularTemplateIndex {
   classify(uri: { readonly path: string; toString(): string }): TemplateClassification;
   /** Return classified URIs whose result has changed since they were last classified. */
   takeReclassified(): string[];
+  /** Stop tracking classified URIs that no longer exist, such as deleted or renamed files. */
+  forget(isRemoved: (fileUri: string) => boolean): void;
   /** Resolves when the latest build, including queued rebuilds, has finished. */
   ready(): Promise<void>;
   readonly onDidChange: VSCode.Event<void>;
@@ -290,6 +292,11 @@ export function createAngularTemplateIndex(api: typeof VSCode): AngularTemplateI
         remembered.delete(fileUri);
       }
       return changed;
+    },
+    forget(isRemoved) {
+      for (const fileUri of remembered.keys()) {
+        if (isRemoved(fileUri)) remembered.delete(fileUri);
+      }
     },
     async ready() {
       let pending: Promise<void>;

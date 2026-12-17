@@ -5,7 +5,7 @@
 // JSON report to OPS_AODA_ACCEPTANCE_REPORT. Edits are unsaved and reverted.
 // See docs/angular/acceptance-testing.md before changing the expected values.
 const vscode = require("vscode");
-const { writeFileSync } = require("node:fs");
+const { rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 /**
@@ -44,6 +44,18 @@ const EXPECTED = {
       "workspace/nested/tools/preview.component.html": [],
     },
     findingsByFile: { "outline.component.html": 2, "status.component.html": 3, "forms.component.html": 3, "contact.cshtml": 4 },
+  },
+  // Phase 5 S1: files with Problems from the repository scan, renamed or deleted afterwards.
+  lifecycle: {
+    renamedFile: ["workspace/src/app/status/status.component.html", "workspace/src/app/status/status-renamed.component.html", 3],
+    renamedFolder: ["workspace/src/app/outline", "workspace/src/app/outline-moved", "outline.component.html", 2],
+    unaffected: ["workspace/src/app/forms/forms.component.html", 3],
+    deletedFile: ["legacy/contact.cshtml", 4],
+    deletedFolder: ["workspace/src/app/reports", "reports.component.html", 2],
+    pendingDelete: "workspace/src/app/naming/naming.component.html",
+    pendingExternalDelete: "workspace/src/app/interactions/interactions.component.html",
+    pendingRename: ["workspace/src/app/gallery/gallery.component.html", "workspace/src/app/gallery/gallery-renamed.component.html", 1],
+    debounceMs: 400,
   },
 };
 
@@ -208,6 +220,151 @@ async function scenarios() {
     `${JSON.stringify(byFile)}; contact.cshtml ${contactProblems} Problems`,
     same(byFile, expected.findingsByFile) && contactProblems === expected.findingsByFile["contact.cshtml"]);
 
+  await lifecycleScenarios({ api, file, open, scan, problems: (uri) => vscode.languages.getDiagnostics(uri).length });
+
   const dirty = vscode.workspace.textDocuments.filter((document) => document.isDirty).map((document) => document.uri.toString());
   check("no document left modified", "[]", JSON.stringify(dirty), dirty.length === 0);
+}
+
+/**
+ * Rename and delete in VS Code (WorkspaceEdit, as the Explorer does) and outside it (Node's fs, as git or a
+ * terminal does). Runs after the repository scan, whose results these operations must remove.
+ */
+async function lifecycleScenarios({ api, file, open, scan, problems }) {
+  const expected = EXPECTED.lifecycle;
+  const until = async (test, timeout = 10000) => {
+    for (let waited = 0; waited < timeout && !test(); waited += 100) await sleep(100);
+    return test();
+  };
+  const apply = async (build) => {
+    const edit = new vscode.WorkspaceEdit();
+    build(edit);
+    return vscode.workspace.applyEdit(edit);
+  };
+  /** Current-page publications for one URI from now on. */
+  const published = (uri) => {
+    const versions = [];
+    const subscription = api.onDidChangeScan((snapshot) => {
+      if (snapshot && snapshot.fileUri === uri.toString()) versions.push(snapshot.documentVersion);
+    });
+    return { versions, dispose: () => subscription.dispose() };
+  };
+  /** An unsaved edit that keeps the findings; it invalidates results and schedules the debounced rescan. */
+  const pendingEdit = async ({ document, editor }) => {
+    await editor.edit((edit) => edit.insert(new vscode.Position(document.lineCount - 1, 0), "<!-- pending -->\n"));
+    return api.getLatestScan() === undefined && problems(document.uri) === 0;
+  };
+
+  {
+    const [from, to, count] = expected.renamedFile;
+    const before = problems(file(from));
+    const applied = await apply((edit) => edit.renameFile(file(from), file(to)));
+    await sleep(1000);
+    check("rename file (VS Code): Problems for the old path are removed", `${count} before; 0 after; renamed file not yet scanned (0)`,
+      `applied ${applied}; ${before} before; ${problems(file(from))} after; renamed ${problems(file(to))}`,
+      applied && before === count && problems(file(from)) === 0 && problems(file(to)) === 0);
+  }
+  {
+    const [from, to, name, count] = expected.renamedFolder;
+    const [other, otherCount] = expected.unaffected;
+    const before = problems(file(`${from}/${name}`));
+    const applied = await apply((edit) => edit.renameFile(file(from), file(to)));
+    await sleep(1000);
+    check("rename folder (VS Code): files beneath it lose their Problems; other folders keep theirs",
+      `${count} before; 0 after; ${other.split("/").at(-1)} keeps ${otherCount}`,
+      `applied ${applied}; ${before} before; ${problems(file(`${from}/${name}`))} after; ${problems(file(other))} kept`,
+      applied && before === count && problems(file(`${from}/${name}`)) === 0 && problems(file(other)) === otherCount);
+  }
+  {
+    const [path, count] = expected.deletedFile;
+    const before = problems(file(path));
+    rmSync(file(path).fsPath);
+    const removed = await until(() => problems(file(path)) === 0);
+    check("delete file outside VS Code: the watcher removes its Problems", `${count} before; 0 within 10 s`,
+      `${before} before; ${problems(file(path))} after`, before === count && removed);
+  }
+  {
+    const [folder, name, count] = expected.deletedFolder;
+    const before = problems(file(`${folder}/${name}`));
+    rmSync(file(folder).fsPath, { recursive: true });
+    const removed = await until(() => problems(file(`${folder}/${name}`)) === 0);
+    const [other, otherCount] = expected.unaffected;
+    check("delete folder outside VS Code: files beneath it lose their Problems", `${count} before; 0 within 10 s; others kept`,
+      `${before} before; ${problems(file(`${folder}/${name}`))} after; ${problems(file(other))} kept`,
+      before === count && removed && problems(file(other)) === otherCount);
+  }
+  {
+    const page = await open(expected.pendingDelete);
+    const watch = published(page.document.uri);
+    // The debounce timer restarts at each content change, so the rescan is pending when the delete
+    // event arrives within the debounce interval of the last change (VS Code may revert a dirty file first).
+    let lastChange = 0;
+    let deletedAt = 0;
+    const changes = vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event.document === page.document && event.contentChanges.length > 0) lastChange = Date.now();
+    });
+    const deletions = vscode.workspace.onDidDeleteFiles((event) => {
+      if (event.files.some((uri) => uri.toString() === page.document.uri.toString())) deletedAt = Date.now();
+    });
+    const pending = await pendingEdit(page);
+    const applied = await apply((edit) => edit.deleteFile(page.document.uri));
+    await sleep(1500);
+    changes.dispose();
+    deletions.dispose();
+    watch.dispose();
+    const gap = deletedAt - lastChange;
+    check("pending rescan cancelled by a delete in VS Code",
+      `rescan pending; delete event within ${expected.debounceMs} ms of the last change; 0 publications; 0 Problems`,
+      `pending ${pending}; applied ${applied}; delete event ${deletedAt ? `${gap} ms after the last change` : "not received"}; ` +
+      `${watch.versions.length} publications; ${problems(page.document.uri)} Problems`,
+      pending && applied && deletedAt > 0 && gap >= 0 && gap < expected.debounceMs && watch.versions.length === 0 &&
+      problems(page.document.uri) === 0);
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+  }
+  {
+    const page = await open(expected.pendingExternalDelete);
+    const watch = published(page.document.uri);
+    const started = Date.now();
+    const pending = await pendingEdit(page);
+    rmSync(page.document.uri.fsPath);
+    const elapsed = Date.now() - started;
+    await sleep(2000);
+    watch.dispose();
+    // Watcher latency decides whether the rescan is cancelled or published and then removed; either way nothing may remain.
+    check("delete outside VS Code during a pending rescan: no result remains",
+      `rescan pending; 0 Problems and no current snapshot afterwards`,
+      `pending ${pending}; deleted after ${elapsed} ms; ${watch.versions.length} publications (0 = cancelled); ` +
+      `${problems(page.document.uri)} Problems; current snapshot ${api.getLatestScan()?.fileUri === page.document.uri.toString()}`,
+      pending && problems(page.document.uri) === 0 && api.getLatestScan()?.fileUri !== page.document.uri.toString());
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+  }
+  {
+    const [from, to, count] = expected.pendingRename;
+    const page = await open(from);
+    await scan();
+    const before = problems(file(from));
+    const oldScans = published(file(from));
+    let lastChange = 0;
+    let renamedAt = 0;
+    const changes = vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event.document === page.document && event.contentChanges.length > 0) lastChange = Date.now();
+    });
+    const renames = vscode.workspace.onDidRenameFiles((event) => {
+      if (event.files.some(({ oldUri }) => oldUri.toString() === file(from).toString())) renamedAt = Date.now();
+    });
+    const pending = await pendingEdit(page);
+    const applied = await apply((edit) => edit.renameFile(file(from), file(to)));
+    const scanned = await until(() => api.getLatestScan()?.fileUri === file(to).toString());
+    changes.dispose();
+    renames.dispose();
+    oldScans.dispose();
+    const gap = renamedAt - lastChange;
+    check("rename the active page during a pending rescan: old path removed, new path rescanned",
+      `${count} before; rename event within ${expected.debounceMs} ms of the last change; old 0 Problems, 0 publications; new path scanned with ${count}`,
+      `${before} before; pending ${pending}; applied ${applied}; rename event ${renamedAt ? `${gap} ms after the last change` : "not received"}; ` +
+      `old ${problems(file(from))} Problems, ${oldScans.versions.length} publications; new scanned ${scanned} with ${problems(file(to))}`,
+      before === count && pending && applied && renamedAt > 0 && gap >= 0 && gap < expected.debounceMs && problems(file(from)) === 0 &&
+      oldScans.versions.length === 0 && scanned && problems(file(to)) === count);
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+  }
 }

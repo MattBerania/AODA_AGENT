@@ -23,15 +23,17 @@ function makeDocument(uri, source) {
   };
 }
 
-function makeHost() {
+function makeHost(platform = undefined) {
   class EventEmitter {
     listeners = new Set();
     event = (listener) => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) }; };
     fire(value) { for (const listener of this.listeners) listener(value); }
     dispose() { this.listeners.clear(); }
   }
-  const events = Object.fromEntries(['edits', 'deleted', 'closed', 'editor'].map((key) => [key, new EventEmitter()]));
+  const events = Object.fromEntries(['edits', 'deleted', 'renamed', 'watcherDeleted', 'closed', 'editor']
+    .map((key) => [key, new EventEmitter()]));
   const documents = new Map();
+  const watchers = [];
   const commands = new Map();
   const diagnostics = new Map();
   const messages = { info: [], warning: [], error: [] };
@@ -60,6 +62,13 @@ function makeHost() {
       },
       onDidChangeTextDocument: events.edits.event,
       onDidDeleteFiles: events.deleted.event,
+      onDidRenameFiles: events.renamed.event,
+      createFileSystemWatcher(glob, ignoreCreate, ignoreChange, ignoreDelete) {
+        const watcher = { glob, ignoreCreate, ignoreChange, ignoreDelete, onDidDelete: events.watcherDeleted.event,
+          disposed: false, dispose() { this.disposed = true; } };
+        watchers.push(watcher);
+        return watcher;
+      },
       onDidCloseTextDocument: events.closed.event,
     },
     window: {
@@ -76,11 +85,11 @@ function makeHost() {
     },
   };
   const context = { subscriptions: [] };
-  const results = registerWorkspaceScanResults(api, context);
+  const results = registerWorkspaceScanResults(api, context, platform);
   const scanner = registerCurrentPageScanning(api, context, results);
   registerRepositoryScanning(api, context, results);
   return {
-    api, documents, diagnostics, messages, results, scanner, events, collection,
+    api, documents, diagnostics, messages, results, scanner, events, collection, watchers,
     add(uri, source) { const document = makeDocument(uri, source); documents.set(uri, document); return document; },
     repository: () => commands.get(SCAN_REPOSITORY_COMMAND)(),
     current(document) { api.window.activeTextEditor = { document }; return commands.get(SCAN_CURRENT_PAGE_COMMAND)(); },
@@ -319,5 +328,150 @@ test('shared current-file publication emits one completed event', () => {
     host.scanner.onDidChangeScan(snapshot => events.push(snapshot));
     host.current(document);
     assert.deepEqual(events, [host.scanner.getLatestScan()]);
+  } finally { host.dispose(); }
+});
+
+test('renaming a file or folder removes results for the old path and a replaced target', async () => {
+  const host = makeHost();
+  try {
+    const page = host.add('file:///demo/Views/page.html', '<img>');
+    const sibling = host.add('file:///demo/ViewsExtra/page.html', '<img>');
+    const target = host.add('file:///demo/target.html', '<button></button>');
+    const kept = host.add('file:///demo/kept.html', '<iframe></iframe>');
+    await host.repository();
+    const pageIssue = host.results.getSnapshot(page.uri.toString()).issues[0].id;
+    const announced = [];
+    host.results.onDidRemoveFiles((removal) => announced.push(removal.locations.map(String)));
+
+    // File rename onto an existing file: both paths' results are stale; only the old path is announced.
+    host.events.renamed.fire({ files: [{ oldUri: makeUri('file:///demo/kept.html'), newUri: makeUri('file:///demo/target.html') }] });
+    assert.equal(host.results.getSnapshot(kept.uri.toString()), undefined);
+    assert.equal(host.diagnostics.has(kept.uri.toString()), false);
+    assert.equal(host.results.getSnapshot(target.uri.toString()), undefined);
+    assert.deepEqual(announced, [['file:///demo/kept.html']]);
+
+    // Folder rename: files beneath the old folder go; a folder that only shares the prefix stays.
+    host.events.renamed.fire({ files: [{ oldUri: makeUri('file:///demo/Views'), newUri: makeUri('file:///demo/Pages') }] });
+    assert.equal(host.results.getSnapshot(page.uri.toString()), undefined);
+    assert.equal(host.results.getIssueContext(pageIssue), undefined);
+    assert.equal(host.diagnostics.has(page.uri.toString()), false);
+    assert.equal(host.results.getSnapshot(sibling.uri.toString()).issues.length, 1);
+    assert.equal(host.diagnostics.get(sibling.uri.toString()).length, 1);
+  } finally { host.dispose(); }
+});
+
+test('deletions outside VS Code remove results through a delete-only workspace watcher', async () => {
+  // Windows rule: local file paths compare case-insensitively.
+  const host = makeHost('win32');
+  const [watcher] = host.watchers;
+  assert.deepEqual([watcher.glob, watcher.ignoreCreate, watcher.ignoreChange, watcher.ignoreDelete], ['**/*', true, true, false]);
+  try {
+    const drive = host.add('file:///c%3A/demo/app/page.html', '<img>');
+    const nested = host.add('file:///c%3A/demo/app/views/list.cshtml', '<button></button>');
+    const remote = host.add('vscode-remote://ssh-remote+server/c%3A/demo/app/page.html', '<img>');
+    const other = host.add('file:///c%3A/demo/application/page.html', '<img>');
+    await host.repository();
+    // The same Windows file reported with a different drive-letter and folder case.
+    host.events.watcherDeleted.fire(makeUri('file:///C%3A/Demo/App/page.html'));
+    assert.equal(host.results.getSnapshot(drive.uri.toString()), undefined);
+    assert.equal(host.diagnostics.has(drive.uri.toString()), false);
+    assert.ok(host.results.getSnapshot(nested.uri.toString()), 'a deleted file does not cover its siblings');
+    // A deleted folder is reported once and covers every file beneath it, but not another scheme or a prefix-sharing folder.
+    host.events.watcherDeleted.fire(makeUri('file:///c%3A/demo/app'));
+    assert.equal(host.results.getSnapshot(nested.uri.toString()), undefined);
+    assert.ok(host.results.getSnapshot(remote.uri.toString()));
+    assert.ok(host.results.getSnapshot(other.uri.toString()));
+    assert.equal(host.diagnostics.size, 2);
+  } finally { host.dispose(); }
+  assert.equal(watcher.disposed, true);
+  // Late file-system events after deactivation are ignored.
+  host.events.watcherDeleted.fire(makeUri('file:///c%3A/demo'));
+  host.events.renamed.fire({ files: [{ oldUri: makeUri('file:///c%3A/demo'), newUri: makeUri('file:///c%3A/moved') }] });
+  assert.equal(host.results.getSnapshots().length, 0);
+});
+
+test('case-sensitive file systems keep separate results for paths that differ only in case', async () => {
+  for (const [platform, prefix] of [
+    // Linux local files are case-sensitive.
+    ['linux', 'file:///home/demo'],
+    // Remote and virtual providers do not expose their case rules, so even a Windows extension host compares exactly.
+    ['win32', 'vscode-remote://ssh-remote+server/home/demo'],
+  ]) {
+    const host = makeHost(platform);
+    try {
+      const upper = host.add(`${prefix}/Views/Page.html`, '<img>');
+      const lower = host.add(`${prefix}/Views/page.html`, '<img>');
+      const folder = host.add(`${prefix}/views/list.html`, '<button></button>');
+      await host.repository();
+      host.events.watcherDeleted.fire(makeUri(`${prefix}/Views/Page.html`));
+      assert.equal(host.results.getSnapshot(upper.uri.toString()), undefined, platform);
+      assert.equal(host.results.getSnapshot(lower.uri.toString()).issues.length, 1, platform);
+      assert.equal(host.diagnostics.get(lower.uri.toString()).length, 1, platform);
+      host.events.renamed.fire({ files: [{ oldUri: makeUri(`${prefix}/Views`), newUri: makeUri(`${prefix}/Pages`) }] });
+      assert.equal(host.results.getSnapshot(lower.uri.toString()), undefined, platform);
+      assert.ok(host.results.getSnapshot(folder.uri.toString()), `${platform}: views/ is a different folder from Views/`);
+    } finally { host.dispose(); }
+  }
+});
+
+test('path-case rules follow the provider: local files by platform, other schemes exactly', () => {
+  const { ignoresPathCase, isSameOrWithin } = require('../dist/scanResults.js');
+  assert.deepEqual(['win32', 'darwin', 'linux'].map((platform) => ignoresPathCase('file', platform)), [true, true, false]);
+  assert.deepEqual(['vscode-remote', 'vscode-vfs', 'untitled'].map((scheme) => ignoresPathCase(scheme, 'win32')), [false, false, false]);
+  const file = makeUri('file:///C%3A/Repo/Src/page.html');
+  assert.equal(isSameOrWithin(file, makeUri('file:///c%3A/repo/src'), 'win32'), true);
+  assert.equal(isSameOrWithin(file, makeUri('file:///c%3A/repo/src'), 'linux'), false);
+  assert.equal(isSameOrWithin(file, makeUri('file:///C%3A/Repo/S'), 'win32'), false, 'directory boundary');
+  assert.equal(isSameOrWithin(file, makeUri('file:///C%3A/Repo/Src/'), 'linux'), true, 'trailing slash');
+  assert.equal(isSameOrWithin(file, makeUri('vscode-remote://wsl+ubuntu/C%3A/Repo/Src'), 'win32'), false, 'scheme');
+  assert.equal(isSameOrWithin(makeUri('vscode-remote://wsl+ubuntu/home/a.html'), makeUri('vscode-remote://wsl+debian/home'), 'win32'), false, 'authority');
+});
+
+test('a repository scan never publishes a file deleted or renamed after discovery', async () => {
+  const host = makeHost();
+  try {
+    const first = host.add('file:///demo/first.html', '<img>');
+    const second = host.add('file:///demo/second.html', '<img>');
+    const third = host.add('file:///demo/third.html', '<img>');
+    const unrelated = host.add('file:///demo/unrelated.html', '<button></button>');
+    let releaseDiscovery;
+    const discovery = new Promise((resolve) => { releaseDiscovery = resolve; });
+    const find = host.api.workspace.findFiles;
+    host.api.workspace.findFiles = async (...args) => { await discovery; return find(...args); };
+    let releaseOpen;
+    let opened;
+    const started = new Promise((resolve) => { opened = resolve; });
+    const open = host.api.workspace.openTextDocument;
+    host.api.workspace.openTextDocument = async (uri) => {
+      if (uri.toString() === first.uri.toString()) { opened(); await new Promise((resolve) => { releaseOpen = resolve; }); }
+      return open(uri);
+    };
+    const pending = host.repository();
+    // Renamed while discovery is running: still in the discovered list, and an open editor would still return it.
+    await new Promise((resolve) => setImmediate(resolve));
+    host.events.renamed.fire({ files: [{ oldUri: makeUri('file:///demo/third.html'), newUri: makeUri('file:///demo/moved.html') }] });
+    releaseDiscovery();
+    await started;
+    // Deleted outside VS Code while the first file is opening: in flight (first) and not yet reached (second).
+    host.events.watcherDeleted.fire(makeUri('file:///demo/first.html'));
+    host.events.watcherDeleted.fire(makeUri('file:///demo/second.html'));
+    releaseOpen();
+    const result = await pending;
+    for (const document of [first, second, third]) {
+      assert.equal(host.results.getSnapshot(document.uri.toString()), undefined, document.uri.toString());
+      assert.equal(host.diagnostics.has(document.uri.toString()), false, document.uri.toString());
+    }
+    const reasons = Object.fromEntries(result.outcomes.map((outcome) => [outcome.fileUri, [outcome.status, outcome.reason]]));
+    assert.deepEqual(reasons['file:///demo/first.html'], ['skipped', 'Superseded by a newer scan or source change.']);
+    assert.deepEqual(reasons['file:///demo/second.html'], ['skipped', 'Deleted or renamed during the repository scan.']);
+    assert.deepEqual(reasons['file:///demo/third.html'], ['skipped', 'Deleted or renamed during the repository scan.']);
+    assert.equal(host.results.getSnapshot(unrelated.uri.toString()).issues.length, 1);
+    assert.deepEqual(result.failures, []);
+    // Tracking ends with the scan: a later deletion does not affect the next scan of a recreated file.
+    host.events.watcherDeleted.fire(makeUri('file:///demo/fourth.html'));
+    host.api.workspace.findFiles = find;
+    host.api.workspace.openTextDocument = open;
+    const next = await host.repository();
+    assert.equal(next.outcomes.find((outcome) => outcome.fileUri === 'file:///demo/second.html').status, 'analyzed');
   } finally { host.dispose(); }
 });

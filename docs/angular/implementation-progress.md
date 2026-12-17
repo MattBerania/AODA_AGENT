@@ -1,7 +1,7 @@
 # OPS AODA Agent: Angular Implementation Progress
 
-**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: steps 4.1–4.7 approved with manual verification passed (4.5 committed as `13c56de`, 4.6 as `cf5a1e6`, 4.7 as `d3be8cc`); step 4.8 (final compatibility, reliability and performance review) implemented (2026-12-11) and awaiting review and manual verification.  
-**Current phase:** Phase 4 — Existing detector compatibility (step 4.8 Ready for review)  
+**Status:** Phase 0 complete (2026-12-09). Phases 1–3 implemented and accepted by Matthew (2026-12-09); outstanding verification items are listed in Section 1. Phase 4 in progress: steps 4.1–4.7 approved with manual verification passed (4.5 committed as `13c56de`, 4.6 as `cf5a1e6`, 4.7 as `d3be8cc`); step 4.8 (final compatibility, reliability and performance review) implemented (2026-12-11) and committed by Matthew as `a2b38cc` (2026-12-17); Matthew's review (gate E10) and visual UI verification are still pending. The commit is not a recorded approval. Phase 5 slices S0–S2 started 2026-12-17 at Matthew's request (S3/S4 not started).  
+**Current phase:** Phase 5 — Scanner integration (S0–S2 Ready for review; Phase 4 step 4.8 still awaiting review and visual verification)  
 **Owner:** Matthew  
 **Target:** eApprovals (Angular 18)  
 **Initial milestone:** Thursday, December 10, 2026
@@ -16,8 +16,8 @@ Read alongside [`implementation-plan.md`](implementation-plan.md) and the reposi
 | 1 | Angular template identification | Implemented | Implemented 2026-12-09; accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 410 of 410 at the time (394 existing + 16 new). **Outstanding verification:** no dedicated Phase 1 Extension Development Host check is recorded. See the log entry. |
 | 2 | Angular parsing | Implemented | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 423 of 423 at the time. **Extension Development Host:** Matthew confirmed (2026-12-09) that the compiler loads and `archive.component.html` parsed two elements. **Outstanding verification:** the other Section 8 manual steps, the minimum VS Code 1.95 host and VSIX packaging. See the log entries. |
 | 3 | Dynamic value handling | Implemented | Implemented 2026-12-09 (decisions D1–D9 approved); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 435 of 435 at the time. No extension-visible change, so no Extension Development Host check was needed. See the log entry. |
-| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) approved (committed as `7e63f29`). **Step 4.4** (`form-control-name`) approved; Matthew completed the Extension Development Host verification successfully (2026-12-10; committed as `abfea08`). **Step 4.5** (`table-headers`, `media-captions`) approved and committed by Matthew as `13c56de` (`npm test` 465 of 465); Matthew reported the Extension Development Host verification passed (recorded 2026-12-11). **Step 4.6** (`heading-order`, `duplicate-id`; decisions F1–F8 approved 2026-12-11) approved; Matthew reported the Extension Development Host verification passed; committed as `cf5a1e6` (`npm test` 474 of 474). **Step 4.7** (`inline-text-contrast`) approved by Matthew (2026-12-11); he reported the Section 8 Extension Development Host verification passed. `npm run typecheck` exits 0; `npm test` passes 481 of 481 (474 existing, with intentional updates to the shared coverage text, the two "unadapted rule" examples (now `meta-viewport-zoom`) and the consistency test's new `status` fixture expectations; + 7 new). Committed as `d3be8cc`. **Step 4.8** (final outcome semantics, coverage reporting, native `<template>`, label index, repository summaries; decisions G1–G10 approved 2026-12-11) Ready for review: `npm run typecheck` exits 0; `npm test` passes 488 of 488 (481 existing, with intentional updates for the outcome policy, the stylesheet notice, native-template parity and the repository summary; + 7 new). **Outstanding:** Matthew's review (gate E10) and the visual UI verification in Section 8 (**pending**). The opt-in Extension Development Host acceptance run (`npm run acceptance:angular`) passed every other Section 8 scenario (18 of 18 checks, 2026-12-17; see the 4.8 log). See the log entries. |
-| 5 | Scanner integration | Not started | Adapted-rule findings already reach current-page, repository and automatic rescans through the existing paths (decision E1). The remaining Phase 5 scope is not started. |
+| 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) approved (committed as `7e63f29`). **Step 4.4** (`form-control-name`) approved; Matthew completed the Extension Development Host verification successfully (2026-12-10; committed as `abfea08`). **Step 4.5** (`table-headers`, `media-captions`) approved and committed by Matthew as `13c56de` (`npm test` 465 of 465); Matthew reported the Extension Development Host verification passed (recorded 2026-12-11). **Step 4.6** (`heading-order`, `duplicate-id`; decisions F1–F8 approved 2026-12-11) approved; Matthew reported the Extension Development Host verification passed; committed as `cf5a1e6` (`npm test` 474 of 474). **Step 4.7** (`inline-text-contrast`) approved by Matthew (2026-12-11); he reported the Section 8 Extension Development Host verification passed. `npm run typecheck` exits 0; `npm test` passes 481 of 481 (474 existing, with intentional updates to the shared coverage text, the two "unadapted rule" examples (now `meta-viewport-zoom`) and the consistency test's new `status` fixture expectations; + 7 new). Committed as `d3be8cc`. **Step 4.8** (final outcome semantics, coverage reporting, native `<template>`, label index, repository summaries; decisions G1–G10 approved 2026-12-11) Ready for review; committed by Matthew as `a2b38cc` (2026-12-17, local branch, not pushed). Automated evidence re-run on `a2b38cc` (2026-12-17): `npm run typecheck` exits 0; `npm test` passes 488 of 488 (481 existing, with intentional updates for the outcome policy, the stylesheet notice, native-template parity and the repository summary; + 7 new); `npm run acceptance:angular` passes 18 of 18 checks (VS Code 1.151.0). **Outstanding:** Matthew's review (gate E10; the commit is not recorded as approval) and the visual UI verification in Section 8 (**pending**). See the log entries. |
+| 5 | Scanner integration | In progress | Adapted-rule findings already reach current-page, repository and automatic rescans through the existing paths (decision E1). **2026-12-17:** slices S0–S2 approved by Matthew and implemented (Ready for review): S0 corrected the 4.8 records; S1 removes results for deleted and renamed files and folders (in VS Code and outside it) and stops queued work from republishing them; S2 adds lifecycle, reclassification, repository-isolation and source-snippet tests. Path matching follows the provider's case rules (Windows/macOS local files case-insensitive; Linux and remote schemes exact). **Automated:** `npm run typecheck` exits 0; `npm test` 500 of 500 (488 existing + 12 new); `npm run acceptance:angular` 25 of 25 in a real Extension Development Host, including 7 rename/delete checks with pending-rescan cancellation. **Manual:** none yet (Section 8, step 4). S3/S4 (per-finding remediation evidence and its integration method) not started; revised design with concrete matching examples in the log entry awaits review. |
 | 6 | Testing and validation | Not started | Incremental tests required in all earlier phases |
 
 Allowed status values: Not started, In progress, Blocked, Ready for review, Implemented, Complete. **Implemented** means the phase is implemented and accepted by Matthew, but the listed outstanding verification remains open. Mark Complete only after acceptance criteria, outstanding verification and developer review are satisfied. Verify the repository before changing status.
@@ -1046,8 +1046,9 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ### 2026-12-11 — Phase 4.8: final compatibility, reliability and performance review
 
-- **Status:** Ready for review (implemented 2026-12-11; manual verification pending).
-- **Branch / commit:** `Angular_Integration`, uncommitted on top of `d3be8cc`. Baseline verified before changes: clean tree, `npm run typecheck` exit 0, `npm test` 481 of 481.
+- **Status:** Ready for review (implemented 2026-12-11; committed 2026-12-17; visual UI verification and developer review pending).
+- **Branch / commit:** `Angular_Integration`, committed by Matthew as `a2b38cc` on top of `d3be8cc` (2026-12-17; the branch has no upstream, so it is not pushed). Baseline verified before changes: clean tree, `npm run typecheck` exit 0, `npm test` 481 of 481.
+- **Post-commit verification on `a2b38cc` (2026-12-17):** clean tree; `npm run typecheck` exit 0; `npm test` 488 of 488; `npm run acceptance:angular` 18 of 18 checks (VS Code 1.151.0); tree still clean afterwards. This verifies the committed code, not the visual items in Section 8.
 - **Summary:**
   - **G1 outcome semantics:** Angular templates are `analyzed` when every applicable check is decided (findings allowed) and `partial` when a check is undecided in that file. The temporary 0:0 coverage notice is removed, with new partial wording. `ScanOutcome` is unchanged; E2 and E9 are fulfilled.
   - **G2 stylesheet notice:** a stylesheet that keeps `inline-text-contrast` from evaluating relevant paragraphs gives one consolidated notice (insufficient, sufficient and undecided paragraphs all count). HTML is unchanged.
@@ -1133,7 +1134,7 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
   - Templates dominated by dynamic `for`/`id` pairs remain the slowest case.
   - Parser warnings are unused (G10).
   - Content an application clones from a native `<template>` at runtime is not analyzed.
-- **Developer review:** Pending
+- **Developer review:** Pending (gate E10). The commit `a2b38cc` is not recorded as approval.
 - **Automated acceptance verification (2026-12-11, harness added to the repository 2026-12-17):**
   - **Method:** an opt-in harness, `npm run acceptance:angular` (`scripts/acceptance-angular.cjs` launcher, `scripts/acceptance/edh-runner.cjs` runner, documented in [`acceptance-testing.md`](acceptance-testing.md)). It runs inside a real Extension Development Host: the installed VS Code with `--extensionDevelopmentPath`, `--extensionTestsPath`, an isolated temporary profile and extensions directory, `--disable-extensions` and `--disable-workspace-trust`, against a fresh disposable copy of the fixtures. No dependency was added; it is not part of `npm test`; its temporary directory is deleted after every run.
   - **What it drives:** the real extension: activation, the `angular.json`/`templateUrl` classification index, compiler loading, `opsAoda.scanCurrentPage`, debounced automatic rescans after editor edits, the Problems diagnostics and `opsAoda.scanRepository`.
@@ -1145,7 +1146,106 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
   - **No save:** edits are unsaved buffer edits, reverted with `workbench.action.files.revert`; the run fails if any document stays modified.
   - **Not covered by the harness:** the notification, Problems and sidebar rendering (the message formats are covered by `npm test`), and a live Copilot fix.
 - **Remaining for Matthew:** visual UI verification (notifications, Problems highlighting, sidebar), which is **pending** until Matthew performs it (Section 8); optionally a live Copilot fix; and the 4.8 review (gate E10).
-- **Next action:** Matthew reviews 4.8 and performs the remaining manual items in Section 8 (review gate E10). Phase 5 must not start without approval.
+- **Next action:** Matthew reviews 4.8 and performs the remaining manual items in Section 8 (review gate E10). Phase 5 must not start without approval. *(2026-12-17: Matthew approved Phase 5 slices S0–S2 only; the 4.8 review and visual verification remain pending.)*
+
+### 2026-12-17 — Phase 5: S0–S2 (status records, rename/delete lifecycle, integration tests)
+
+- **Status:** Ready for review. S3/S4 not started.
+- **Branch / commit:** `Angular_Integration` @ `a2b38cc`, uncommitted. Baseline before changes: clean tree; `npm run typecheck` exit 0; `npm test` 488 of 488; `npm run acceptance:angular` 18 of 18.
+- **Summary:**
+  - **S0:** the 4.8 records now cite commit `a2b38cc` and the post-commit automated evidence. The visual UI verification and the E10 review stay pending; the commit is not recorded as approval.
+  - **S1 (gaps found by code inspection, each demonstrated by a failing test first):**
+    - before: no `onDidRenameFiles` handling, so a renamed file's findings stayed in Problems;
+    - before: deletions outside VS Code were not observed; a repository rescan cleared only files that an earlier repository scan in the session had found;
+    - before: queued work (the debounced rescan, compiler-wait refresh, reclassification refresh, and repository files not yet reached) could republish a deleted URI while an editor still held its buffer;
+    - before: the template index never forgot classified URIs.
+  - **S2:** tests for gaps in existing coverage (no source change was needed): the Angular parse-error round trip, Angular→HTML reclassification of the active page, Angular repository isolation (parse error and parser failure), and stored source text for Angular findings.
+- **Files changed and why:**
+  - `src/scanResults.ts`:
+    - `ignoresPathCase()` and `isSameOrWithin()`: scheme and authority must match, with directory boundaries. Local `file` paths follow VS Code's disk provider, which sets `PathCaseSensitive` only on Linux (`diskFileSystemProvider.ts`, checked 2026-12-17), so they are case-insensitive on Windows and macOS. Other schemes compare exactly, because the extension API exposes no provider case capability. VS Code's internal `extUriBiasedIgnorePathCase` guesses case-insensitive for non-`file` schemes; we deliberately do not copy that guess. The platform is a parameter (default `process.platform`), so tests exercise both rules on any OS (CI runs on Linux).
+    - *Correction (review, 2026-12-17):* the first S1 version compared every path case-insensitively, which merged distinct paths on case-sensitive file systems.
+    - `removeFiles()` reuses `remove()`, which already drops the per-URI attempt token, so an in-flight repository open is superseded. Also added: `onDidRemoveFiles` and `trackRemovals()`.
+    - Rename handling: the old path is announced; a replaced target is cleared without announcing, so the renamed document's scheduled scan still runs.
+    - A delete-only `**/*` watcher: a deleted folder is reported once, so the pattern cannot filter by extension.
+  - `src/currentPageScanning.ts`: on removal, cancel a matching debounced scan, prune the compiler-wait set and call `templates.forget()`.
+  - `src/repositoryScanning.ts`: track removals from before index and compiler waits and discovery; skip files removed after discovery. The loop body is unchanged apart from indentation and one comment.
+  - `src/angularTemplates.ts`: `AngularTemplateIndex.forget()`.
+  - Tests: `tests/scanResults.test.cjs` (5), `tests/currentPageScanning.test.cjs` (1), `tests/angularParsing.test.cjs` (1), `tests/angularTemplates.test.cjs` (5); fakes for `onDidRenameFiles` and `createFileSystemWatcher` in `tests/helpers/scanHost.cjs` and `tests/scanResults.test.cjs`.
+  - Acceptance harness: checks 18–24 (rename and delete) in `scripts/acceptance/edh-runner.cjs`; the final "no document left modified" check is now #25.
+  - Docs: this document, `implementation-plan.md` (status line), `docs/scanner-reference.md` (lifecycle, path rules and limits) and `acceptance-testing.md`.
+  - No change to detectors, rule IDs, Angular semantics, `ScanOutcome`, `AccessibilityIssue`, `scanAccessibility()`, `opsAoda.scanCurrentPage` or Bradley's files (`agentUI.ts`, `fixProposals.ts`, `prototype/`).
+- **Automated evidence:**
+  - `npm run typecheck` exit 0; `npm test` 500 of 500 (488 existing, unchanged + 12 new).
+  - Regression evidence:
+    - with the first S1 version's `src/` changes stashed, the 6 S1 tests then present failed and the other 492 passed;
+    - removing only `templates.forget()` fails the index test; removing only the compiler-wait pruning fails the compiler test;
+    - forcing `ignoresPathCase()` to `true` fails the two case-sensitive tests; forcing it to `false` fails the Windows-casing test and the rule test;
+    - the 4 S2 tests pass on the original source, as expected for coverage of existing behaviour.
+  - `npm run acceptance:angular` (real Extension Development Host, VS Code 1.151.0, disposable copy): 25 of 25.
+    - The first run with the new checks failed #22 (24 of 25): it timed the rescan as pending from `applyEdit` resolution (813 ms), although the result itself had 0 publications and 0 Problems. The check now times the delete and rename events against the document's last content change.
+    - The rerun passed 25 of 25 with these measured values:
+      - rename file: 3 Problems → 0, renamed file 0;
+      - rename folder: 2 → 0, the other folder keeps 3;
+      - external file delete: 4 → 0;
+      - external folder delete: 2 → 0, others kept;
+      - VS Code delete: event 331 ms after the last change, 0 publications;
+      - external delete during a pending rescan: 0 publications (cancelled in this run);
+      - active-page rename: event 180 ms after the last change, old path 0 Problems and 0 publications, new path rescanned with 1.
+    - A second run on the final tree also passed 25 of 25: VS Code delete event 243 ms after the last change, external delete 0 publications, active-page rename event 259 ms after the last change.
+- **Manual evidence:** none. Matthew has not performed a manual rename/delete check (Section 8, step 4).
+- **Acceptance criteria (S1/S2):** file and folder renames; replaced rename targets; external deletion; Windows drive-letter and folder casing; separate results for case-distinct paths on Linux and on remote schemes; scheme, authority and prefix boundaries; disposal (watcher disposed, late events ignored); unrelated results preserved; no republication from a pending automatic scan, the compiler-wait refresh, a reclassification refresh, an in-flight repository open or a not-yet-reached repository file; a renamed document's own scheduled scan still runs. S2: skipped parse errors keep no stale Problems entries and recover; reclassified templates use the HTML route; one template's parse error or parser failure does not stop the others; stored `originalText` equals the CRLF start tag and the `[style.color]` token.
+- **Limitations:**
+  - See `docs/scanner-reference.md`: watcher exclusions and workspace scope; an open buffer of a deleted file is rescanned on a new request; remote or virtual file systems that ignore case keep results when a deletion is reported in different case; case-sensitive macOS volumes are treated as case-insensitive, as VS Code does.
+  - A file deleted and recreated during a repository scan is skipped until the next scan.
+  - Bulk deletions raise one event per path; not benchmarked.
+  - Acceptance checks #22 and #24 depend on event timing within the 400 ms debounce and can fail on a heavily loaded machine (see `acceptance-testing.md`).
+  - #23 asserts only the final state, because watcher latency decides whether the rescan is cancelled.
+- **Revised S3/S4 design (for review; not implemented):**
+  - **Mapping a finding to its post-edit element:** use the edit, not the occurrence ID (IDs include end offsets, so they change when a tag is resized) or today's line/column equality.
+    - **Edit region:** `R = [s, s + replacement.length)` in the new buffer. `s` is the fix range's start offset, which is still valid because text before it is unchanged. The replacement's line endings are normalized before it is applied, so its length matches.
+    - **Step 1, start-tag findings:** candidates are the rule's target elements whose start tag begins in `R`:
+      - `img` for images;
+      - `h1`–`h6` for headings;
+      - `table`, `video`, `iframe`, `button` and `a` for their rules;
+      - `input`, `select` or `textarea` for form controls;
+      - `div` or `span` for clickable elements;
+      - `p` for contrast;
+      - any element for `duplicate-id`, `tabindex-positive` and `aria-hidden-focusable`.
+    - **Step 2, if there is no candidate:** take the single outermost element that starts in `R`, if there is one. The rule's `applies` decides it, so a tag change becomes `out-of-scope: not-applicable`. If there is none, the verdict is `not-found`.
+    - **Contrast findings:** the target is the single element whose start tag contains `R`.
+    - **Ambiguous:** two or more step-1 candidates give `ambiguous`. `not-found` and `ambiguous` are never `resolved`.
+    - Elements are source elements: one element inside `@for` is one candidate. Content of a native `<template>` is not analyzed, so it is never a candidate.
+  - **Concrete examples** (`s` = start offset of the original range; `|` marks `R`):
+
+    | Case | Original finding and fix | Post-edit region and candidates | Verdict |
+    | --- | --- | --- | --- |
+    | Replacement with several elements, one target | `table-headers` on `<table class="totals">` (start tag only). Copilot reply, applied as a structural fix: `\n  <table class="totals">\n  <thead><tr><th>Item</th></tr></thead>` | `R` holds `table`, `thead`, `tr`, `th`; the only `table` start is at `s + 3`, inside `R` despite the leading whitespace | Evaluate that table: header present → `resolved` |
+    | Replacement with several targets | `heading-order` on `<h4>`; reply `<h2>Details</h2>\n<h3>` | Two `h1`–`h6` starts in `R` | `ambiguous` (reported as applied, not verified) |
+    | Nested target | `table-headers` reply `<table class="totals"><tr><td><table>` | If the template still parses: two `table` starts in `R`. If the reply leaves it unparsable, the file is skipped | `ambiguous`, or `unavailable` |
+    | Clickable `div` replaced by a button | `clickable-non-interactive` on `<div (click)="open()">` | Today `createFixProposals()` rejects it at review: an opening-tag fix must keep the tag name. If a future flow applied `<button type="button" (click)="open()">` to the start tag only, `</div>` would no longer match | The file has an Angular parse error and is skipped → `unavailable` |
+    | Same, whole element replaced (start and end tags) | The `div` element becomes `<button type="button" (click)="open()">Open</button>` | No `div`/`span` candidate; the single outermost element in `R` is `button`, and the rule does not apply to it | `out-of-scope: not-applicable` (the new button is subject to `button-name`, which is not this finding) — pending decision D3 |
+    | Contrast token in an existing paragraph | `inline-text-contrast` on `#999999` in `<p style="background-color:#fff;color:#999999">`; fix `#595959` | `R` = the 7 characters of the new token; the only start tag containing `R` is that `p` | Measured 7.0:1 → `resolved` |
+    | Same, still too light | Fix `#aaaaaa` | Same `p` | 2.32:1 → `remains` |
+    | Same, token in a binding | `[style.color]="'#999999'"` → `'#595959'` | Same rule: the `p` whose start tag contains `R` | `resolved` |
+    | Same, non-hex reply | `red` | Rejected at review today (`isHexColorReplacement`). If accepted, the colour format is unsupported, so `contrastVerdict().relevant` is false | `out-of-scope: conservative` |
+    | Element removed | A structural reply that deletes the heading | No candidate and no element in `R` | `not-found` |
+    | Stale version | Edit confirmed at version 7; the user types (or format-on-save runs) before verification | `document.version` is 8 | `stale`: no scan is run for the region, because its offsets belong to version 7 |
+    | Stale version: undo | Confirmed at 7, then undone | VS Code increments the version on undo too (8) | `stale` |
+    | Stored result for an older version | `verifyTarget` at version 7 while the stored snapshot is for version 6 | `verifyTarget` scans the buffer synchronously and reuses a stored snapshot only if it is for the same version | Verdict for version 7 |
+  - **Stale versions:** the caller passes the document version it confirmed after the edit (Bradley's `editConfirmed` check). `verifyTarget` returns `stale` unless `document.version` still equals it, and reads the text and version in one synchronous call. The verdict carries the version, and the region offsets are only valid for it.
+  - **Reusing existing rule facts:** run the same steps as `evaluateAngularTemplate()` for one (rule, element), with the same `RuleContext` and lazy indices: `applies`, then the `excluded()` fact, then an optional `inScope` fact, then `violates`. Tests assert that `remains` or `undecided` holds exactly when the full scan has a finding or notice for that (rule, element). `inScope` names only conservative facts that `violates` already computes, with no new semantics:
+    - `presence(role)` for `button-name`, `link-name`, `empty-heading`, `form-control-name` and `iframe-name`;
+    - the missing-end-tag shortcut in `mayHaveName()`;
+    - `anchorHasHref()` for `link-name`;
+    - `supportedControl()` for `form-control-name`;
+    - the data-cell fact in `tableLacksHeadersFact()` (to be exposed);
+    - `contrastVerdict().relevant` and the stylesheet fact;
+    - a decided predecessor for `heading-order`.
+    The main scan does not read `inScope`, so findings and notices stay byte-identical (confirmed with a golden comparison, as in G6). To confirm during S3: how a dynamic id's consolidated notice (F6) appears as a per-element verdict.
+  - **What `resolved` proves:** at the confirmed version, for that element and rule, every one of these is decided: the rule applies, it is not excluded, its conservative scope facts hold, and its violation fact is false. That is, the detector condition that produced the finding no longer holds under static analysis of this template. It does not prove WCAG conformance, runtime behaviour (bindings, directives, child components, stylesheets), the quality of a name or label, or anything about other rules or elements. **`alt=""` limitation:** the detector treats an empty `alt` as decorative (plan Section 5; HTML parity), so `<img alt="">` is `resolved` even when the image is informative. Proposed: `resolved` carries a `decorativeAlt` caveat so the UI asks the developer to confirm the image conveys no information (decision pending).
+  - **Contract (S4, additive):** `ScannerIntegration.verifyTarget(document, { ruleId, region, version })` returns `resolved` (with caveats), `remains`, `undecided` (with the notice), `out-of-scope` (`not-applicable`, `excluded` or `conservative`), `not-found`, `ambiguous`, `stale`, `unavailable` (skipped or failed file) or `unsupported` (HTML/CSHTML, pending decision). Bradley adopts it in `fixProposals.ts`; the method name and region shape need his agreement.
+- **Developer review:** Pending.
+- **Next action:** Matthew reviews S0–S2 and the revised S3/S4 design, and decides the open items (`alt=""` caveat, tag replacement such as `div` to `button`, HTML/CSHTML scope, Bradley's sign-off on `verifyTarget`). S3/S4 must not start without approval.
 
 ### Entry template (copy for future sessions)
 
@@ -1166,7 +1266,7 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ## 8. Next session
 
-Phase 4.8 is implemented and ready for review. The opt-in acceptance run in a real Extension Development Host (`npm run acceptance:angular`, VS Code 1.151.0, 18 of 18 checks, 2026-12-17) passed the scenarios in step 2 below; rerun it after any change that affects them (see [`acceptance-testing.md`](acceptance-testing.md)). **Visual UI verification is pending**: Matthew has not yet performed the items below. Phases 4.1–4.7 are approved with manual verification passed (4.7 committed as `d3be8cc`); Phases 1–3 are implemented, with outstanding verification listed in Section 1. Earlier phases' manual checks need not be repeated: the shared behaviour that changed (outcomes, native templates, label association, repository summaries) is covered below.
+Phase 4.8 is implemented, committed by Matthew as `a2b38cc` (2026-12-17) and ready for review; the commit is not recorded as approval. The opt-in acceptance run in a real Extension Development Host (`npm run acceptance:angular`, VS Code 1.151.0, 18 of 18 checks) passed on 2026-12-17 before the commit and again on `a2b38cc`, covering the scenarios in step 2 below; rerun it after any change that affects them (see [`acceptance-testing.md`](acceptance-testing.md)). **Visual UI verification is pending**: Matthew has not yet performed the items below. Phases 4.1–4.7 are approved with manual verification passed (4.7 committed as `d3be8cc`); Phases 1–3 are implemented, with outstanding verification listed in Section 1. Earlier phases' manual checks need not be repeated: the shared behaviour that changed (outcomes, native templates, label association, repository summaries) is covered below.
 
 **Remaining for Matthew: visual UI verification, pending (about five minutes):**
 
@@ -1232,4 +1332,5 @@ The detailed steps below remain for reference; the automated harness verified th
    - Optional, for coordination with Bradley (not part of the scanner verification): on the replies template after deleting line 1, ask for a Copilot fix on the contrast warning. A valid hex proposal should report "verified" (the rescan is analyzed). Record what happens.
    - Relaunch the configuration or run `npm run manual:workspace` to restore the copy, and confirm `git status` shows no changes under `tests/fixtures`.
    - Record the results for 4.8 in Section 1 and the log entry.
-3. After 4.8 is approved: Phase 4 is complete when its acceptance criteria hold (Section 1). Phase 5 (scanner integration validation, including the Bradley items in Section 5) must not start without approval.
+3. After 4.8 is approved: Phase 4 is complete when its acceptance criteria hold (Section 1). Phase 5 (scanner integration validation, including the Bradley items in Section 5) must not start without approval. *(2026-12-17: Matthew approved slices S0–S2, now Ready for review; see the Phase 5 log entry.)*
+4. **Phase 5 review:** review `removeFiles()` and `isSameOrWithin()` in `src/scanResults.ts`, the removal listener in `registerCurrentPageScanning()`, and the removal checks in `scanRepositoryFiles()`. Then decide the open S3/S4 items in the Phase 5 log entry. Optional manual check in **Run OPS AODA Agent (manual Angular copy)** (**pending**; the automated acceptance checks 18–24 cover the same behaviour without a person): run **OPS AODA: Scan Repository**; rename `status.component.html` in the Explorer; delete `legacy/contact.cshtml` from a terminal. Problems should drop both files' entries and not bring them back. Pending-rescan cancellation depends on sub-second timing, so it is covered only by the automated checks 22–24. Record the result as manual evidence.

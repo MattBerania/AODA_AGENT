@@ -18,10 +18,14 @@ not a simulated VS Code API:
 - native `<template>` content and the consolidated stylesheet notice, through
   edits to `replies.component.html`;
 - **OPS AODA: Scan Repository** totals, the partially analyzed and "could not
-  process" file lists, HTML routing of entry pages, and regression counts.
+  process" file lists, HTML routing of entry pages, and regression counts;
+- file and folder renames and deletions, both in VS Code (`WorkspaceEdit`, as
+  the Explorer does) and outside it (Node's `fs`, as git or a terminal does),
+  including the cancellation of a pending automatic rescan (Phase 5 S1).
 
 Edits are unsaved buffer edits that are reverted, and the run fails if any
-document is left modified.
+document is left modified. The rename and delete checks change only the
+disposable copy, after the repository checks.
 
 It does not verify how notifications, the Problems panel or the sidebar look,
 or a live Copilot fix. Those still need a person (see Section 8 of
@@ -29,9 +33,10 @@ or a live Copilot fix. Those still need a person (see Section 8 of
 
 ### Checks and their origin
 
-The 18 checks correspond one-to-one to the temporary harness used for the
-Phase 4.8 acceptance run on 2026-12-11 (18 checks). No check was combined or
-removed. Five were renamed, and two were made stricter.
+The run has 25 checks. Checks 1–17 and 25 correspond one-to-one to the
+temporary harness used for the Phase 4.8 acceptance run on 2026-12-11
+(18 checks). No check was combined or removed. Five were renamed, and two were
+made stricter. Checks 18–24 were added for Phase 5 S1 on 2026-12-17.
 
 | # | Check | Temporary harness (2026-12-11) | Difference |
 | --- | --- | --- | --- |
@@ -52,7 +57,19 @@ removed. Five were renamed, and two were made stricter.
 | 15 | repository: partial files keep notices and the reason | S6 reasons and notices | — |
 | 16 | repository: entry pages and unidentified HTML stay on the HTML route | S6 HTML-route files | Stricter: each file's rule IDs instead of "analyzed"; `help.html` moved here from S7 |
 | 17 | repository: regression findings | S7 regressions | `help.html` is checked in #16 instead |
-| 18 | no document left modified | disposable copy left unsaved | Renamed. The temporary run also compared the copy with the fixtures afterwards; now each run uses a fresh copy that is deleted, and this check makes the run fail if any edit stays unsaved or unreverted |
+| 18 | rename file (VS Code): Problems for the old path are removed | — | Added 2026-12-17 (Phase 5 S1) |
+| 19 | rename folder (VS Code): files beneath it lose their Problems; other folders keep theirs | — | Added 2026-12-17 |
+| 20 | delete file outside VS Code: the watcher removes its Problems | — | Added 2026-12-17 |
+| 21 | delete folder outside VS Code: files beneath it lose their Problems | — | Added 2026-12-17 |
+| 22 | pending rescan cancelled by a delete in VS Code | — | Added 2026-12-17. The rescan counts as pending only when the delete event arrives within the 400 ms debounce of the document's last change (VS Code may revert a dirty file first). It then requires zero publications for the deleted URI |
+| 23 | delete outside VS Code during a pending rescan: no result remains | — | Added 2026-12-17. Watcher latency decides whether the rescan is cancelled or published and then removed, so only the final state is asserted. The report shows the number of publications (0 means cancelled) |
+| 24 | rename the active page during a pending rescan: old path removed, new path rescanned | — | Added 2026-12-17. Timed like #22 with the rename event; the renamed document's own scan must still run |
+| 25 | no document left modified | disposable copy left unsaved | Renamed (was #18). The temporary run also compared the copy with the fixtures afterwards; now each run uses a fresh copy that is deleted, and this check makes the run fail if any edit stays unsaved or unreverted |
+
+Checks 22 and 24 depend on the delete or rename event arriving within the
+debounce interval. On a heavily loaded machine they can fail with a message
+showing the measured gap. Treat such a failure as "pending state not
+reproduced", not as a lifecycle defect, and rerun.
 
 A failed run also reports a "harness error" row if a scenario throws. That row
 is not counted as a check when every scenario completes.

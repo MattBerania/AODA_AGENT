@@ -84,6 +84,31 @@ HTML parse errors also cause a skip except for a missing doctype.
   version. Editing a document invalidates its results. A supported active
   editor rescans after a 400 ms pause, and rescanning one file preserves other
   files' diagnostics.
+- Deleting or renaming a file or folder removes its stored results,
+  diagnostics and issue contexts, whether the change is made in VS Code
+  (`onDidDeleteFiles`, `onDidRenameFiles`) or outside it (a delete-only
+  workspace file watcher). A folder covers every file beneath it, but not a
+  folder that only shares its name prefix. Scheme and authority must match.
+  Local `file` paths follow VS Code's disk provider: case-insensitive on
+  Windows and macOS (so a drive letter or folder reported in different case
+  still matches) and case-sensitive on Linux. Other schemes, such as
+  `vscode-remote`, compare paths exactly, because the extension API does not
+  expose a remote or virtual file system's case rules. A rename also clears
+  results for a target it replaces.
+  Work already queued for a removed URI cannot republish it: a pending
+  automatic rescan is cancelled, a template waiting for the Angular compiler
+  is not rescanned, and the Angular template index forgets it. A repository
+  scan skips files removed after discovery ("Deleted or renamed during the
+  repository scan."), and a file removed while it is opening is reported as
+  superseded. A renamed file is scanned again only when it becomes the active
+  editor or in the next repository scan.
+- Limits: deletions inside folders excluded by `files.watcherExclude`, or
+  outside the workspace folders, are not observed. An editor that still holds
+  a deleted file's buffer is scanned again on a new request (an explicit scan,
+  an edit, or focusing it). On a remote or virtual file system that ignores
+  case, a deletion reported in different case from the scanned URI can leave
+  the old result in place. A case-sensitive macOS volume is
+  treated as case-insensitive, as VS Code itself does.
 
 ## Extension integration
 
