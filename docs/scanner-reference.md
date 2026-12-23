@@ -160,9 +160,9 @@ alone. The scanner-side function is `verifyAngularFinding()` in
 
 | Field | Value | Fix-workflow source |
 | --- | --- | --- |
-| `finding` | `{ issue, originalText, documentVersion }`: the finding as reported | The finding's `IssueContext`, captured **before** the edit is applied (a buffer change removes stored contexts) |
+| `finding` | `{ issue, originalText, documentVersion }`: the finding as reported | The finding's `IssueContext` (extra fields are ignored), captured **before** the edit is applied |
 | `edit` | `{ issueId, fileUri, range, originalText, replacementText, documentVersion }`: the edit exactly as applied, with its range in the version it was made against | The applied `ProposedFix` |
-| `confirmedVersion` | The version at which the buffer was confirmed to contain the edit | `document.version`, read right after the text check that confirms the edit |
+| `confirmedVersion` | The version at which the buffer was confirmed to contain the edit | `document.version`, read in the same synchronous step as the text check that confirms the edit |
 
 Checks:
 - **Stale:** the buffer must still be at `confirmedVersion`; otherwise the result is `stale`, whatever happened during asynchronous work.
@@ -178,41 +178,86 @@ The edited element is then selected structurally:
   replacement.
 
 Selection never decides the verdict. The scan's own rule evaluation, with the
-whole template as context, gives the result:
+whole template as context, gives the result. Every result carries
+`documentVersion` and a human-readable `detail`; results are frozen.
 
-| Status | Meaning | Suggested fix-workflow handling |
-| --- | --- | --- |
-| `resolved`, `reviewFlags: []` | The rule applies, the element is not definitely excluded, no conservative shortcut definitely applies, and the violation is decided false | Verified |
-| `resolved`, `reviewFlags: ["decorative-image"]` | As above, but the image's `alt` is present and empty or of unknown value, which the check treats as decorative | Verified by the check, with a prompt to confirm the image conveys no information |
-| `remains` | The rule still reports the element (`issue` is the current finding) | Applied; the finding remains |
-| `undecided` | The verdict, or another element's runtime value that may change it (a dynamic id, a stylesheet), is undecided (`notice`) | Applied; not verified; show `notice.message` |
-| `out-of-scope` | `not-applicable` (for example a clickable `div` replaced by a `button`), `excluded` (`hidden`, `aria-hidden`, a presentation role), or `conservative` (a shortcut such as any `role` on a button) | Applied; "no longer checked by this rule"; not verified |
-| `ambiguous`, `not-found` | The edit does not correspond to one element, or removed it | Applied; the edited element could not be matched |
-| `stale` | The buffer changed after the edit was confirmed | Applied; verification skipped |
-| `mismatch` | The finding, the edit and the buffer disagree | Unverified; review a fresh scan |
-| `unavailable` | The template cannot be analyzed (parse error, parser unavailable or loading, classification pending, closed document) | Applied; show `detail` |
-| `unsupported` | Not an Angular template | Keep the existing HTML/Razor verification |
+| Status | Meaning | Fix-workflow result | Reason to show |
+| --- | --- | --- | --- |
+| `resolved`, `reviewFlags: []` | The rule applies, the element is not definitely excluded, no conservative shortcut definitely applies, and the violation is decided false | Verified | — |
+| `resolved`, `reviewFlags: ["decorative-image"]` | As above, but the image's `alt` is present and empty or of unknown value, which the check accepts as decorative | Verified by the check, pending the developer's review | Ask the developer to confirm the image conveys no information; otherwise it needs a meaningful `alt` |
+| `remains` | The rule still reports the element (`issue` is the current finding) | Applied | `detail` ("… still reports this …") |
+| `undecided` | The verdict, or another element's runtime value that may change it (a dynamic id, a stylesheet), is undecided | Applied, not verified | `notice.message` (equal to `detail`) |
+| `out-of-scope` | `not-applicable` (for example a clickable `div` replaced by a `button`), `excluded` (`hidden`, `aria-hidden`, a presentation role), or `conservative` (a shortcut such as any `role` on a button) | Applied, not verified: the rule no longer checks the element | `detail` |
+| `ambiguous`, `not-found` | The edit does not correspond to one element, or removed it | Applied, not verified | `detail` |
+| `stale` | The buffer changed after the edit was confirmed | Applied, not verified | `detail` |
+| `mismatch` | The finding, the edit and the buffer disagree | Unverified | `detail`; review a fresh scan |
+| `unavailable` | The template cannot be analyzed (parse error, parser unavailable or loading, classification pending, closed document) | Applied, not verified | `detail` |
+| `unsupported` | Not an Angular template (HTML, Razor) | The existing rescan-based result | — |
+| (no verdict) | The finding's `IssueContext` was not captured before the edit, or the edit could not be confirmed, so `verifyFinding` was not called | Unverified | Say why: "the finding context was unavailable" or "the applied edit could not be confirmed"; review a fresh scan |
 
-Every result carries `documentVersion` and a human-readable `detail`, and
-results are frozen. Only `resolved` is a verified fix, and it does not establish
-WCAG conformance.
+Only `resolved` supports a verified result, and it does not establish WCAG
+conformance. A missing finding in a rescan is not proof of a fix. Only an
+explicit `unsupported` verdict uses the existing rescan-based verification: a
+missing context or a missing verdict is never treated as HTML or Razor.
 
-Usage in `approve()` (for Bradley; not applied):
+**Adopting it in the Apply workflow** (`approve()` in `fixProposals.ts`,
+Bradley's area):
+
+1. **Before `applyEdit`**, capture the finding's `IssueContext` with
+   `scanner.getIssueContext(fix.issueId)`. Any change to the buffer removes
+   stored contexts, so it cannot be read afterwards. (`approve()` already
+   rejects the proposal when the context is missing at this point.)
+2. **After `applyEdit`**, confirm that the buffer contains the replacement (the
+   existing `editConfirmed` text check) and read `document.version` in the same
+   synchronous step. That version is `confirmedVersion`.
+3. **Immediately**, with no `await` in between, call
+   `scanner.verifyFinding(document, { finding, edit: fix, confirmedVersion })`.
+   A buffer change after confirmation makes the result `stale`. If there is no
+   captured context or the edit is not confirmed, there is no verdict: report
+   **unverified with the reason**, never the old rescan-based result.
+4. Report **verified only for `resolved`**. Keep `reviewFlags`: for
+   `decorative-image`, ask the developer to confirm the image is decorative.
+5. For every other verdict, report applied (or unverified for `mismatch`) and
+   show the reason from the table.
+6. Use the existing rescan-based verification **only when the verdict is
+   explicitly `unsupported`** (HTML and Razor).
+7. **Keep calling `refreshDocument(document)`.** `verifyFinding` publishes no
+   snapshot, diagnostic or `onDidChangeScan` event, so the normal rescan is
+   still what updates Problems, the sidebar and stored contexts.
 
 ```ts
-// Before applyEdit: stored contexts are removed when the buffer changes.
-const finding = scanner.getIssueContext(fix.issueId);
-// ... the existing applyEdit and editConfirmed check ...
-const confirmedVersion = document.version; // read with the confirming text check, before any await
-const verdict = finding
-  ? scanner.verifyFinding(document, { finding, edit: fix, confirmedVersion })
+// approve(), sketched for Bradley; the extension does not do this yet.
+const finding = scanner.getIssueContext(fix.issueId);   // step 1: before applyEdit
+// ... existing applyEdit ...
+const editConfirmed = document.getText() === expected;  // step 2
+const confirmedVersion = document.version;              // same synchronous step
+const verdict = editConfirmed && finding
+  ? scanner.verifyFinding(document, { finding, edit: fix, confirmedVersion }) // step 3
   : undefined;
-if (!verdict || verdict.status === "unsupported") {
-  // HTML and Razor: the existing rescan-based result.
-} else if (verdict.status === "resolved") {
-  // "verified"; if verdict.reviewFlags includes "decorative-image", ask the developer to confirm.
-} else {
-  // "applied" (or "unverified" for mismatch), with verdict.detail.
+const scan = scanner.refreshDocument(document);         // step 7: still publishes results
+
+if (!finding) {
+  return { status: "unverified", message: "Edit applied, but the finding context was unavailable, so the fix could not be verified." };
+}
+if (!editConfirmed || !verdict) {
+  return { status: "unverified", message: "The applied edit could not be confirmed in the target buffer, so the fix could not be verified." };
+}
+switch (verdict.status) {
+  case "unsupported":
+    // step 6, explicit only: HTML and Razor keep the existing rescan-based result, using `scan`.
+    return existingRescanResult(scan);
+  case "resolved":
+    // step 4: verified; the decorative-image flag must reach the developer.
+    return verdict.reviewFlags.includes("decorative-image")
+      ? { status: "verified", message: `${verdict.detail} Confirm that the image is decorative; otherwise give it a meaningful alt.` }
+      : { status: "verified", message: verdict.detail };
+  case "mismatch":
+    return { status: "unverified", message: `${verdict.detail} Review a fresh scan.` };
+  case "undecided":
+    return { status: "applied", message: `Edit applied; not verified. ${verdict.notice.message}` };
+  default:
+    // step 5: remains, out-of-scope, ambiguous, not-found, stale, unavailable.
+    return { status: "applied", message: `Edit applied; not verified (${verdict.status}). ${verdict.detail}` };
 }
 ```
 
