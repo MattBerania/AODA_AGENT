@@ -21,7 +21,8 @@ not a simulated VS Code API:
   process" file lists, HTML routing of entry pages, and regression counts;
 - file and folder renames and deletions, both in VS Code (`WorkspaceEdit`, as
   the Explorer does) and outside it (Node's `fs`, as git or a terminal does),
-  including the cancellation of a pending automatic rescan (Phase 5 S1).
+  including the cancellation of a pending automatic rescan (Phase 5 S1);
+- `ScannerIntegration.verifyFinding` on a real applied edit (Phase 5 S4).
 
 Edits are unsaved buffer edits that are reverted, and the run fails if any
 document is left modified. The rename and delete checks change only the
@@ -33,10 +34,11 @@ or a live Copilot fix. Those still need a person (see Section 8 of
 
 ### Checks and their origin
 
-The run has 25 checks. Checks 1–17 and 25 correspond one-to-one to the
+The run has 26 checks. Checks 1–17 and 26 correspond one-to-one to the
 temporary harness used for the Phase 4.8 acceptance run on 2026-12-11
 (18 checks). No check was combined or removed. Five were renamed, and two were
-made stricter. Checks 18–24 were added for Phase 5 S1 on 2026-12-17.
+made stricter. Checks 18–24 were added for Phase 5 S1 and check 25 for Phase 5 S4
+on 2026-12-17.
 
 | # | Check | Temporary harness (2026-12-11) | Difference |
 | --- | --- | --- | --- |
@@ -64,7 +66,8 @@ made stricter. Checks 18–24 were added for Phase 5 S1 on 2026-12-17.
 | 22 | pending rescan cancelled by a delete in VS Code | — | Added 2026-12-17. The rescan counts as pending only when the delete event arrives within the 400 ms debounce of the document's last change (VS Code may revert a dirty file first). It then requires zero publications for the deleted URI |
 | 23 | delete outside VS Code during a pending rescan: no result remains | — | Added 2026-12-17. Watcher latency decides whether the rescan is cancelled or published and then removed, so only the final state is asserted. The report shows the number of publications (0 means cancelled) |
 | 24 | rename the active page during a pending rescan: old path removed, new path rescanned | — | Added 2026-12-17. Timed like #22 with the rename event; the renamed document's own scan must still run |
-| 25 | no document left modified | disposable copy left unsaved | Renamed (was #18). The temporary run also compared the copy with the fixtures afterwards; now each run uses a fresh copy that is deleted, and this check makes the run fail if any edit stays unsaved or unreverted |
+| 25 | verifyFinding: a genuine fix in a partial template is resolved, and nothing is published | — | Added 2026-12-17 (Phase 5 S4). Calls the exported `ScannerIntegration.verifyFinding` after a real `WorkspaceEdit` adds an `alt` to `gallery.component.html`'s image (the template stays partial). Requires `resolved` at the confirmed version with no review flags, and the latest scan and Problems unchanged by the call. Runs before checks 18–24, which rename the gallery template |
+| 26 | no document left modified | disposable copy left unsaved | Renamed (was #18). The temporary run also compared the copy with the fixtures afterwards; now each run uses a fresh copy that is deleted, and this check makes the run fail if any edit stays unsaved or unreverted |
 
 Checks 22 and 24 depend on the delete or rename event arriving within the
 debounce interval. On a heavily loaded machine they can fail with a message

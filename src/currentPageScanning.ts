@@ -1,11 +1,12 @@
 import { extname } from "node:path";
 import type * as VSCode from "vscode";
+import { verifyAngularFinding } from "./accessibility/findingVerification";
 import { scanAccessibilityOutcome } from "./accessibility/scanner";
 import { OPEN_AGENT_UI_COMMAND } from "./agentUI";
 import type { AngularTemplateIndex } from "./angularTemplates";
 import type { AngularCompilerLoader } from "./accessibility/angularCompiler";
 import { createScanResults, type ScanResults } from "./scanResults";
-import type { AccessibilityIssue } from "./types/accessibility";
+import type { AccessibilityIssue, FindingVerification } from "./types/accessibility";
 import type { ScannerIntegration, ScanSnapshot } from "./types/scannerIntegration";
 
 export const SCAN_CURRENT_PAGE_COMMAND = "opsAoda.scanCurrentPage";
@@ -14,6 +15,19 @@ export const SCAN_DEBOUNCE_MS = 400;
 function isSupportedDocument(document: VSCode.TextDocument | undefined): document is VSCode.TextDocument {
   if (!document || document.isClosed) return false;
   return [".html", ".cshtml"].includes(extname(document.uri.path).toLowerCase());
+}
+
+/** An immutable copy for consumers, like scan snapshots. */
+function frozenVerification(result: FindingVerification): FindingVerification {
+  const range = <T extends object>(value: T) => Object.freeze({ ...value });
+  return Object.freeze({
+    ...result,
+    ...(result.status === "resolved" ? { reviewFlags: Object.freeze([...result.reviewFlags]) } : {}),
+    ...(result.status === "undecided" ? { notice: Object.freeze({ ...result.notice, range: range(result.notice.range) }) } : {}),
+    ...(result.status === "remains" ? {
+      issue: Object.freeze({ ...result.issue, range: range(result.issue.range), wcagCriteria: Object.freeze([...result.issue.wcagCriteria]) }),
+    } : {}),
+  }) as FindingVerification;
 }
 
 /** The VS Code API is passed in so the command can also run in plain Node tests. */
@@ -205,6 +219,27 @@ export function registerCurrentPageScanning(
       if (disposed || !isSupportedDocument(document)) return undefined;
       if (scheduledDocument === document) cancelPendingScan();
       return scanDocument(document, false, api.window.activeTextEditor?.document === document);
+    },
+    verifyFinding(document, request) {
+      // Read the version, then the text, with no asynchronous step in between, so both describe one buffer
+      // state. A caller whose asynchronous work let the buffer change gets `stale` from the confirmed version.
+      const documentVersion = document.version;
+      if (disposed || document.isClosed) {
+        return frozenVerification({ status: "unavailable", documentVersion, detail: "The document is closed, so the edit cannot be verified." });
+      }
+      if (!isSupportedDocument(document)) {
+        return frozenVerification({ status: "unsupported", documentVersion, detail: "Finding verification is available for Angular component templates only." });
+      }
+      try {
+        const source = document.getText();
+        // The same routing and parser state as a scan of this buffer; nothing is published.
+        const template = templates?.classify(document.uri);
+        return frozenVerification(verifyAngularFinding(source, document.uri.toString(), documentVersion, request,
+          { template, angularCompiler: compiler?.state() }));
+      } catch (error) {
+        return frozenVerification({ status: "unavailable", documentVersion,
+          detail: `Verification failed: ${error instanceof Error ? error.message : "Unexpected verification error."}` });
+      }
     },
   };
 }

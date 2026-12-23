@@ -102,7 +102,8 @@ function correspondingElement(original: Element, post: AngularTemplate, region: 
 /**
  * Verify whether an applied edit fixed one Angular finding, using the scan's own rule evaluation on the edited
  * template. `source` is the document text at `documentVersion`. Matching only selects a candidate element;
- * only rule evaluation can make the result `resolved`. HTML and Razor documents are `unsupported`.
+ * only rule evaluation can make the result `resolved`. HTML and Razor documents are `unsupported`; a document
+ * whose classification is still pending, or an unavailable parser, is `unavailable`.
  */
 export function verifyAngularFinding(source: string, fileUri: string, documentVersion: number,
   request: FindingVerificationRequest, options?: ScanOptions): FindingVerification {
@@ -111,7 +112,9 @@ export function verifyAngularFinding(source: string, fileUri: string, documentVe
   const plain = (status: Exclude<Status, "resolved" | "remains" | "undecided" | "out-of-scope">, detail: string): FindingVerification =>
     ({ status, documentVersion, detail });
 
-  if (options?.template?.kind !== "angular") {
+  const routing = options?.template;
+  if (routing?.kind === "unclassified") return plain("unavailable", `${routing.reason} The edited template cannot be verified yet.`);
+  if (routing?.kind !== "angular") {
     return plain("unsupported", "Finding verification is available for Angular component templates only.");
   }
   if (documentVersion !== confirmedVersion) {
@@ -124,8 +127,12 @@ export function verifyAngularFinding(source: string, fileUri: string, documentVe
   }
   if (confirmedVersion <= edit.documentVersion) return plain("mismatch", "The edit cannot be confirmed at or before the version it was made against.");
   if (!ANGULAR_RULE_IDS.includes(issue.ruleId)) return plain("mismatch", `${issue.ruleId} is not checked on Angular templates.`);
-  const compiler = options.angularCompiler;
-  if (compiler?.status !== "ready") return plain("unavailable", "The Angular template parser is not ready, so the edited template cannot be analyzed.");
+  const compiler = options?.angularCompiler;
+  if (compiler?.status !== "ready") {
+    return plain("unavailable", compiler?.status === "unavailable"
+      ? `${compiler.reason} The edited template cannot be analyzed.`
+      : "The Angular template parser is not ready, so the edited template cannot be analyzed.");
+  }
 
   try {
     // Rebuild the version the edit was made against: the confirmed edit is the only change since then.

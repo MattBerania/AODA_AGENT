@@ -749,3 +749,181 @@ test('stored Angular findings keep their exact source text, including CRLF start
   assert.deepEqual(diagnostics.map(({ range }) => document.getText(range)), ['<img\r\n  [attr.alt]="null"\r\n  src="a.png">', '#aaa']);
   assert.deepEqual(diagnostics.map(({ code }) => code), ['image-text-alternative', 'inline-text-contrast']);
 });
+// ---- ScannerIntegration.verifyFinding (Phase 5 S4) ----
+const { verifyAngularFinding } = require('../dist/accessibility/findingVerification.js');
+const { createLineMap } = require('../dist/accessibility/angular.js');
+const angularRoute = { kind: 'angular', evidence: 'templateUrl', source: '/repo/src/app/demo.component.ts' };
+const timedTests = new WeakSet();
+
+/**
+ * A real current-page scanner over one active template. `apply()` edits the buffer exactly as the fix workflow
+ * does (the finding's range, or `target` text such as the whole element) and returns the full verification
+ * request: the finding's IssueContext, the applied edit and the version at which the edit was confirmed.
+ * The compiler state can be switched to show that verification reads it at call time.
+ */
+async function verificationHost(t, source, { uri = 'file:///repo/src/app/demo.component.html', classify = () => angularRoute } = {}) {
+  if (!timedTests.has(t)) {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    timedTests.add(t);
+  }
+  const ready = await createAngularCompilerLoader().load();
+  let compilerState = ready;
+  const compiler = { state: () => compilerState, load: async () => compilerState };
+  const templates = { classify, onDidChange: () => ({ dispose() {} }), takeReclassified: () => [], forget() {} };
+  const document = makeDocument(source, uri);
+  const host = makeHost(document, true, templates, compiler);
+  host.run();
+  t.after(() => { for (const subscription of host.context.subscriptions) subscription.dispose(); });
+  return {
+    host, document,
+    setCompiler(state) { compilerState = state; },
+    options: () => ({ template: classify(document.uri), angularCompiler: compilerState }),
+    apply(ruleId, replacement, target) {
+      const issue = host.integration.getLatestScan().issues.find((finding) => finding.ruleId === ruleId);
+      assert.ok(issue, `${ruleId} finding`);
+      const finding = host.integration.getIssueContext(issue.id);
+      const before = document.getText();
+      const start = target ? before.indexOf(target) : document.offsetAt({ line: issue.range.startLine, character: issue.range.startCharacter });
+      const end = target ? start + target.length : document.offsetAt({ line: issue.range.endLine, character: issue.range.endCharacter });
+      const map = createLineMap(before);
+      const [from, to] = [map(start), map(end)];
+      const edit = {
+        issueId: issue.id, fileUri: issue.fileUri, documentVersion: finding.documentVersion, explanation: issue.message,
+        range: { startLine: from.line, startCharacter: from.character, endLine: to.line, endCharacter: to.character },
+        originalText: before.slice(start, end), replacementText: replacement,
+      };
+      host.edit(before.slice(0, start) + replacement + before.slice(end), document);
+      return { finding, edit, confirmedVersion: document.version };
+    },
+  };
+}
+
+function assertDeepFrozen(value) {
+  if (value === null || typeof value !== 'object') return;
+  assert.ok(Object.isFrozen(value));
+  for (const child of Object.values(value)) assertDeepFrozen(child);
+}
+
+test('verifyFinding: a genuine fix in an otherwise partial template is resolved without publishing anything', async (t) => {
+  const session = await verificationHost(t, '<img src="a.png">\n<img [attr.alt]="caption">');
+  const { host, document } = session;
+  assert.equal(host.integration.getLatestScan().status, 'partial');
+  const request = session.apply('image-text-alternative', '<img src="a.png" alt="Logo">');
+  const published = [];
+  host.integration.onDidChangeScan((snapshot) => published.push(snapshot));
+  const diagnostics = new Map(host.collection.entries);
+
+  const result = host.integration.verifyFinding(document, request);
+  assert.equal(result.status, 'resolved', result.detail);
+  assert.deepEqual(result.reviewFlags, []);
+  assert.equal(result.documentVersion, document.version);
+  // The complete scanner result reaches the caller unchanged.
+  assert.deepEqual(result, verifyAngularFinding(document.getText(), document.uri.toString(), document.version, request, session.options()));
+  assertDeepFrozen(result);
+  // Verification is separate from publishing: no snapshot, diagnostic or event, and the pending rescan still runs.
+  assert.deepEqual(published, []);
+  assert.equal(host.integration.getLatestScan(), undefined);
+  assert.equal(host.results.getSnapshot(document.uri.toString()), undefined);
+  assert.deepEqual(host.collection.entries, diagnostics);
+  t.mock.timers.tick(SCAN_DEBOUNCE_MS);
+  const rescanned = host.integration.getLatestScan();
+  assert.deepEqual([rescanned.status, rescanned.documentVersion, rescanned.issues.length], ['partial', document.version, 0]);
+});
+
+test('verifyFinding: remaining, undecided and out-of-scope verdicts reach the caller with their details', async (t) => {
+  const contrast = '<p style="background-color:#fff;color:#999999">Text</p>';
+  let session = await verificationHost(t, contrast);
+  let result = session.host.integration.verifyFinding(session.document, session.apply('inline-text-contrast', '#aaaaaa'));
+  assert.equal(result.status, 'remains');
+  assert.equal(session.document.getText(new (session.host.api.Range)(result.issue.range.startLine, result.issue.range.startCharacter,
+    result.issue.range.endLine, result.issue.range.endCharacter)), '#aaaaaa');
+  assertDeepFrozen(result);
+
+  session = await verificationHost(t, '<img src="a.png">');
+  result = session.host.integration.verifyFinding(session.document, session.apply('image-text-alternative', '<img src="a.png" [attr.alt]="caption">'));
+  assert.equal(result.status, 'undecided');
+  assert.equal(result.notice.message, 'Image Text Alternative not checked: depends on the runtime value of [attr.alt]="caption".');
+  assert.equal(result.detail, result.notice.message);
+
+  session = await verificationHost(t, '<button type="button"></button>');
+  result = session.host.integration.verifyFinding(session.document, session.apply('button-name', '<button type="button" role="presentation">'));
+  assert.deepEqual([result.status, result.scope], ['out-of-scope', 'conservative']);
+  assert.match(result.detail, /^Button Accessible Name no longer checks this <button>: a role attribute/);
+
+  const clickable = '<div (click)="open()">Open</div>';
+  session = await verificationHost(t, clickable);
+  result = session.host.integration.verifyFinding(session.document,
+    session.apply('clickable-non-interactive', '<button type="button" (click)="open()">Open</button>', clickable));
+  assert.deepEqual([result.status, result.scope], ['out-of-scope', 'not-applicable']);
+});
+
+test('verifyFinding: an empty or bound alt resolves the image check with a decorative-image review flag', async (t) => {
+  for (const [replacement, flags] of [
+    ['<img src="a.png" alt="">', ['decorative-image']],
+    ['<img src="a.png" [alt]="caption">', ['decorative-image']],
+    ['<img src="a.png" alt="Company logo">', []],
+  ]) {
+    const session = await verificationHost(t, '<h1>Approvals</h1>\n<img src="a.png">');
+    const result = session.host.integration.verifyFinding(session.document, session.apply('image-text-alternative', replacement));
+    assert.equal(result.status, 'resolved', replacement);
+    assert.deepEqual(result.reviewFlags, flags, replacement);
+    assert.ok(Object.isFrozen(result.reviewFlags));
+  }
+});
+
+test('verifyFinding: stale versions and mismatched edit context are rejected', async (t) => {
+  const session = await verificationHost(t, '<img src="a.png">');
+  const { host, document } = session;
+  const request = session.apply('image-text-alternative', '<img src="a.png" alt="Logo">');
+  // Asynchronous work after confirmation (for example awaiting the UI) lets the buffer change.
+  await Promise.resolve();
+  host.edit(document.getText() + '\n<p>typed</p>', document);
+  let result = host.integration.verifyFinding(document, request);
+  assert.equal(result.status, 'stale');
+  assert.equal(result.detail, `The document is at version ${document.version}, but the edit was confirmed at version ${request.confirmedVersion}.`);
+  // The confirmed version is the caller's anchor. Claiming a later version does not hide a change to the
+  // applied replacement itself.
+  host.edit(document.getText().replace('alt="Logo"', 'alt="Lo"'), document);
+  result = host.integration.verifyFinding(document, { ...request, confirmedVersion: document.version });
+  assert.equal(result.status, 'mismatch');
+  assert.equal(result.detail, "The document does not contain the applied replacement at the edit's position.");
+
+  const fresh = await verificationHost(t, '<img src="a.png">');
+  const valid = fresh.apply('image-text-alternative', '<img src="a.png" alt="Logo">');
+  for (const [request, detail] of [
+    [{ ...valid, edit: { ...valid.edit, issueId: 'another-finding' } }, /different finding/],
+    [{ ...valid, edit: { ...valid.edit, documentVersion: valid.edit.documentVersion - 1 } }, /made against version/],
+    [{ ...valid, edit: { ...valid.edit, fileUri: 'file:///repo/src/app/other.component.html' } }, /different files/],
+    [{ ...valid, finding: { ...valid.finding, originalText: '<img>' } }, /finding's source text is not at its range/],
+  ]) {
+    result = fresh.host.integration.verifyFinding(fresh.document, request);
+    assert.equal(result.status, 'mismatch', String(detail));
+    assert.match(result.detail, detail);
+  }
+  fresh.document.isClosed = true;
+  assert.equal(fresh.host.integration.verifyFinding(fresh.document, valid).status, 'unavailable');
+});
+
+test('verifyFinding: compiler unavailability and non-Angular files keep the existing verification', async (t) => {
+  const session = await verificationHost(t, '<img src="a.png">');
+  const request = session.apply('image-text-alternative', '<img src="a.png" alt="Logo">');
+  session.setCompiler({ status: 'unavailable', reason: 'The Angular template parser (@angular/compiler) could not be loaded: Cannot find module' });
+  let result = session.host.integration.verifyFinding(session.document, request);
+  assert.equal(result.status, 'unavailable');
+  assert.equal(result.detail, 'The Angular template parser (@angular/compiler) could not be loaded: Cannot find module The edited template cannot be analyzed.');
+  session.setCompiler({ status: 'loading' });
+  assert.equal(session.host.integration.verifyFinding(session.document, request).status, 'unavailable');
+
+  // The same classification as scanning: HTML (and Razor) is unsupported, a pending classification unavailable.
+  for (const [uri, classify, status] of [
+    ['file:///repo/src/help.html', () => ({ kind: 'html' }), 'unsupported'],
+    ['file:///repo/Views/contact.cshtml', () => ({ kind: 'html' }), 'unsupported'],
+    ['file:///repo/notes.txt', () => angularRoute, 'unsupported'],
+    ['file:///repo/src/app/demo.component.html', () => ({ kind: 'unclassified', reason: 'Angular template classification is still initializing, so no checks were run.' }), 'unavailable'],
+  ]) {
+    const other = await verificationHost(t, '<img src="a.png">', { uri, classify });
+    result = other.host.integration.verifyFinding(other.document, request);
+    assert.equal(result.status, status, uri);
+    if (status === 'unavailable') assert.match(result.detail, /^Angular template classification is still initializing/);
+  }
+});

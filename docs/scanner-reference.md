@@ -124,6 +124,7 @@ The versioned snapshots and issue contexts are immutable.
 | `getIssueContext(issueId)` | Looks up a retained occurrence by ID and returns the finding, rule metadata, original text, and document version. |
 | `refreshCurrentPage()` | Rescans the supported active buffer and returns its snapshot when available. |
 | `refreshDocument(document)` | Rescans a specific supported open buffer and returns its snapshot when available. |
+| `verifyFinding(document, request)` | Decides whether an applied edit fixed one Angular finding, from the buffer's current text and version. Read-only. See [Angular finding verification](#angular-finding-verification). |
 
 Findings and proposed edits are tied to their source version. Issue navigation
 checks the current snapshot, document version, and original source text. When
@@ -138,36 +139,82 @@ problem was solved: a change that moves the construct outside a detector's
 supported scope (for example adding a `role` to an unnamed button) also clears
 it and is reported as verified.
 
-### Angular finding verification (scanner side; not yet used by the extension)
+### Angular finding verification
 
-`verifyAngularFinding(source, fileUri, documentVersion, request, options)` in
-`src/accessibility/findingVerification.ts` decides whether one applied edit
-fixed one Angular finding. `request` holds the finding as reported (`issue`,
-`originalText`, the version it was reported for), the applied edit (the
-`ProposedFix` fields) and the version at which the edit was confirmed. The
-function rebuilds the version the edit was made against and checks that it
-reports exactly this finding. It then selects the edited element structurally:
+**The existing Apply workflow (`createFixProposals()` in `fixProposals.ts`) is
+unchanged.** It still reports "verified" whenever an `analyzed` rescan no longer
+shows the finding at the same position, including the scope-escape gap
+described above. The verdicts below reach users only after Bradley adopts
+`verifyFinding` in that workflow.
+
+`ScannerIntegration.verifyFinding(document, request): FindingVerification`
+decides whether one applied edit fixed one Angular finding. It is synchronous.
+It reads the buffer's version and text together, with no asynchronous step in
+between, and it uses the same template classification and Angular parser state
+as a scan of that buffer. It is read-only: it publishes no snapshot,
+diagnostic or `onDidChangeScan` event, and it leaves pending automatic rescans
+alone. The scanner-side function is `verifyAngularFinding()` in
+`src/accessibility/findingVerification.ts`.
+
+`request` (`FindingVerificationRequest`) carries the complete context:
+
+| Field | Value | Fix-workflow source |
+| --- | --- | --- |
+| `finding` | `{ issue, originalText, documentVersion }`: the finding as reported | The finding's `IssueContext`, captured **before** the edit is applied (a buffer change removes stored contexts) |
+| `edit` | `{ issueId, fileUri, range, originalText, replacementText, documentVersion }`: the edit exactly as applied, with its range in the version it was made against | The applied `ProposedFix` |
+| `confirmedVersion` | The version at which the buffer was confirmed to contain the edit | `document.version`, read right after the text check that confirms the edit |
+
+Checks:
+- **Stale:** the buffer must still be at `confirmedVersion`; otherwise the result is `stale`, whatever happened during asynchronous work.
+- **Mismatch:** the buffer must contain the replacement at the edit's start. Reverting it must reproduce the finding's `originalText` at its range, and that version must report exactly this finding.
+
+`confirmedVersion` is the caller's anchor: only the caller knows which version
+its confirmation saw.
+
+The edited element is then selected structurally:
 - an edit of the finding's own range must keep the element's position, tag and
   original end tag, with any inserted elements inside it;
 - an edit of the whole element must produce exactly one element spanning the
   replacement.
 
-The scan's own rule evaluation, with the whole template as context, then gives
-the result:
+Selection never decides the verdict. The scan's own rule evaluation, with the
+whole template as context, gives the result:
 
-| Status | Meaning |
-| --- | --- |
-| `resolved` | The rule applies, the element is not definitely excluded, no conservative shortcut definitely applies, and the violation is decided false. `reviewFlags: ["decorative-image"]` when an image's `alt` is present but empty or of unknown value. |
-| `remains` | The rule still reports the element (`issue` is the current finding). |
-| `undecided` | The verdict, or another element's runtime value that may change it (a dynamic id, a stylesheet), is undecided (`notice`). |
-| `out-of-scope` | `not-applicable` (for example a clickable `div` replaced by a `button`), `excluded` (`hidden`, `aria-hidden`, a presentation role), or `conservative` (a shortcut such as any `role` on a button). |
-| `ambiguous`, `not-found` | The edit does not correspond to one element, or removed it. |
-| `stale`, `mismatch` | The document changed after confirmation, or the finding, edit and source disagree. |
-| `unavailable`, `unsupported` | The edited template cannot be analyzed, or the document is not an Angular template (HTML and Razor are unchanged). |
+| Status | Meaning | Suggested fix-workflow handling |
+| --- | --- | --- |
+| `resolved`, `reviewFlags: []` | The rule applies, the element is not definitely excluded, no conservative shortcut definitely applies, and the violation is decided false | Verified |
+| `resolved`, `reviewFlags: ["decorative-image"]` | As above, but the image's `alt` is present and empty or of unknown value, which the check treats as decorative | Verified by the check, with a prompt to confirm the image conveys no information |
+| `remains` | The rule still reports the element (`issue` is the current finding) | Applied; the finding remains |
+| `undecided` | The verdict, or another element's runtime value that may change it (a dynamic id, a stylesheet), is undecided (`notice`) | Applied; not verified; show `notice.message` |
+| `out-of-scope` | `not-applicable` (for example a clickable `div` replaced by a `button`), `excluded` (`hidden`, `aria-hidden`, a presentation role), or `conservative` (a shortcut such as any `role` on a button) | Applied; "no longer checked by this rule"; not verified |
+| `ambiguous`, `not-found` | The edit does not correspond to one element, or removed it | Applied; the edited element could not be matched |
+| `stale` | The buffer changed after the edit was confirmed | Applied; verification skipped |
+| `mismatch` | The finding, the edit and the buffer disagree | Unverified; review a fresh scan |
+| `unavailable` | The template cannot be analyzed (parse error, parser unavailable or loading, classification pending, closed document) | Applied; show `detail` |
+| `unsupported` | Not an Angular template | Keep the existing HTML/Razor verification |
 
-Only `resolved` is a verified fix. It does not establish WCAG conformance, and
-a `decorative-image` flag still needs a person to confirm that the image
-conveys no information.
+Every result carries `documentVersion` and a human-readable `detail`, and
+results are frozen. Only `resolved` is a verified fix, and it does not establish
+WCAG conformance.
+
+Usage in `approve()` (for Bradley; not applied):
+
+```ts
+// Before applyEdit: stored contexts are removed when the buffer changes.
+const finding = scanner.getIssueContext(fix.issueId);
+// ... the existing applyEdit and editConfirmed check ...
+const confirmedVersion = document.version; // read with the confirming text check, before any await
+const verdict = finding
+  ? scanner.verifyFinding(document, { finding, edit: fix, confirmedVersion })
+  : undefined;
+if (!verdict || verdict.status === "unsupported") {
+  // HTML and Razor: the existing rescan-based result.
+} else if (verdict.status === "resolved") {
+  // "verified"; if verdict.reviewFlags includes "decorative-image", ask the developer to confirm.
+} else {
+  // "applied" (or "unverified" for mismatch), with verdict.detail.
+}
+```
 
 ## Angular template routing
 

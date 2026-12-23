@@ -17,7 +17,7 @@ Read alongside [`implementation-plan.md`](implementation-plan.md) and the reposi
 | 2 | Angular parsing | Implemented | Implemented 2026-12-09 with `@angular/compiler@18.2.14` (dependency approval confirmed by Matthew); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 423 of 423 at the time. **Extension Development Host:** Matthew confirmed (2026-12-09) that the compiler loads and `archive.component.html` parsed two elements. **Outstanding verification:** the other Section 8 manual steps, the minimum VS Code 1.95 host and VSIX packaging. See the log entries. |
 | 3 | Dynamic value handling | Implemented | Implemented 2026-12-09 (decisions D1–D9 approved); accepted by Matthew 2026-12-09. `npm run typecheck` exits 0. `npm test` passed 435 of 435 at the time. No extension-visible change, so no Extension Development Host check was needed. See the log entry. |
 | 4 | Existing detector compatibility | In progress | Plan and decisions E1–E7, E9–E10 approved 2026-12-09; E8 rejected (Section 2); silent dynamic-ID handling to be revisited before 4.6. **Step 4.1** (`image-text-alternative`) approved 2026-12-09: `npm test` 443 of 443; Matthew reported all five Extension Development Host checks passed. **Step 4.2** (`iframe-name`, `tabindex-positive`, `aria-hidden-focusable`, `clickable-non-interactive`) approved and manually verified by Matthew (committed as `3417064`). **Step 4.3** (`button-name`, `link-name`, `empty-heading`) approved (committed as `7e63f29`). **Step 4.4** (`form-control-name`) approved; Matthew completed the Extension Development Host verification successfully (2026-12-10; committed as `abfea08`). **Step 4.5** (`table-headers`, `media-captions`) approved and committed by Matthew as `13c56de` (`npm test` 465 of 465); Matthew reported the Extension Development Host verification passed (recorded 2026-12-11). **Step 4.6** (`heading-order`, `duplicate-id`; decisions F1–F8 approved 2026-12-11) approved; Matthew reported the Extension Development Host verification passed; committed as `cf5a1e6` (`npm test` 474 of 474). **Step 4.7** (`inline-text-contrast`) approved by Matthew (2026-12-11); he reported the Section 8 Extension Development Host verification passed. `npm run typecheck` exits 0; `npm test` passes 481 of 481 (474 existing, with intentional updates to the shared coverage text, the two "unadapted rule" examples (now `meta-viewport-zoom`) and the consistency test's new `status` fixture expectations; + 7 new). Committed as `d3be8cc`. **Step 4.8** (final outcome semantics, coverage reporting, native `<template>`, label index, repository summaries; decisions G1–G10 approved 2026-12-11) Ready for review; committed by Matthew as `a2b38cc` (2026-12-17, local branch, not pushed). Automated evidence re-run on `a2b38cc` (2026-12-17): `npm run typecheck` exits 0; `npm test` passes 488 of 488 (481 existing, with intentional updates for the outcome policy, the stylesheet notice, native-template parity and the repository summary; + 7 new); `npm run acceptance:angular` passes 18 of 18 checks (VS Code 1.151.0). **Outstanding:** Matthew's review (gate E10; the commit is not recorded as approval) and the visual UI verification in Section 8 (**pending**). See the log entries. |
-| 5 | Scanner integration | In progress | Adapted-rule findings already reach current-page, repository and automatic rescans through the existing paths (decision E1). **2026-12-17:** slices S0–S2 approved by Matthew and implemented (Ready for review): S0 corrected the 4.8 records; S1 removes results for deleted and renamed files and folders (in VS Code and outside it) and stops queued work from republishing them; S2 adds lifecycle, reclassification, repository-isolation and source-snippet tests. Path matching follows the provider's case rules (Windows/macOS local files case-insensitive; Linux and remote schemes exact). **Automated:** `npm run typecheck` exits 0; `npm test` 500 of 500 (488 existing + 12 new); `npm run acceptance:angular` 25 of 25 in a real Extension Development Host, including 7 rename/delete checks with pending-rescan cancellation. **Manual:** none yet (Section 8, step 4). S0–S2 committed by Matthew as `d8bcce3` (not recorded as approval). **S3** (scanner-side verification of one Angular finding, `verifyAngularFinding()`) implemented 2026-12-17, Ready for review: `npm test` 507 of 507 (500 existing + 7 new); normal scan output byte-identical in a golden comparison. S4 (the `ScannerIntegration` method) and Bradley's adoption not started. |
+| 5 | Scanner integration | In progress | Adapted-rule findings already reach current-page, repository and automatic rescans through the existing paths (decision E1). **2026-12-17:** slices S0–S2 approved by Matthew and implemented (Ready for review): S0 corrected the 4.8 records; S1 removes results for deleted and renamed files and folders (in VS Code and outside it) and stops queued work from republishing them; S2 adds lifecycle, reclassification, repository-isolation and source-snippet tests. Path matching follows the provider's case rules (Windows/macOS local files case-insensitive; Linux and remote schemes exact). **Automated:** `npm run typecheck` exits 0; `npm test` 500 of 500 (488 existing + 12 new); `npm run acceptance:angular` 25 of 25 in a real Extension Development Host, including 7 rename/delete checks with pending-rescan cancellation. **Manual:** none yet (Section 8, step 4). S0–S2 committed by Matthew as `d8bcce3` (not recorded as approval). **S3** (scanner-side verification of one Angular finding, `verifyAngularFinding()`) implemented 2026-12-17, Ready for review: `npm test` 507 of 507 (500 existing + 7 new); normal scan output byte-identical in a golden comparison. S4 (the `ScannerIntegration` method) and Bradley's adoption not started. S3 committed by Matthew as `53e7194`. **S4** (`ScannerIntegration.verifyFinding`) implemented 2026-12-17, Ready for review: `npm test` 512 of 512 (507 existing + 5 new); `npm run acceptance:angular` 26 of 26, including a real-host verification check. Bradley's adoption in the Apply workflow not started; that workflow is unchanged. |
 | 6 | Testing and validation | Not started | Incremental tests required in all earlier phases |
 
 Allowed status values: Not started, In progress, Blocked, Ready for review, Implemented, Complete. **Implemented** means the phase is implemented and accepted by Matthew, but the listed outstanding verification remains open. Mark Complete only after acceptance criteria, outstanding verification and developer review are satisfied. Verify the repository before changing status.
@@ -279,7 +279,7 @@ No change was made to Bradley's files (`agentUI.ts`, `fixProposals.ts`, `prototy
 | Non-hex contrast reply | rejected at review |
 | Change that moves the element outside the detector's scope (`role` on an unnamed button) | **verified, incorrectly** |
 
-**Required before Angular remediation verification is production-ready (Phase 5):** distinguish "addressed" from "no longer checked". The workflow cannot tell them apart today: the last row above is reported as verified. Options for Bradley and Matthew: verify only when the replacement keeps the element in the detector's scope (for example, no added `role`, no added exclusion), or downgrade to "applied" when the edit adds an attribute that only removes the element from scope. Until then, Angular fixes must not be described as verified remediation.
+**Required before Angular remediation verification is production-ready (Phase 5):** distinguish "addressed" from "no longer checked". The workflow cannot tell them apart today: the last row above is reported as verified. Options for Bradley and Matthew: verify only when the replacement keeps the element in the detector's scope (for example, no added `role`, no added exclusion), or downgrade to "applied" when the edit adds an attribute that only removes the element from scope. Until then, Angular fixes must not be described as verified remediation. **Scanner side done (Phase 5 S3/S4, 2026-12-17):** `ScannerIntegration.verifyFinding(document, { finding, edit, confirmedVersion })` returns `resolved` only when the rule evaluated the edited element and found no violation. Scope changes are `out-of-scope`, and partial templates no longer block verification of a decided finding. **Bradley's step:** capture the `IssueContext` before `applyEdit`, call `verifyFinding` right after the `editConfirmed` check, and map the verdicts (usage example and table in `docs/scanner-reference.md`, "Angular finding verification"). Keep the existing logic for `unsupported` (HTML/Razor). Until he adopts it, the Apply workflow is unchanged.
 
 **Before Phase 5 (inform Bradley; no code change required):** the outcome change above (Angular `analyzed` is now possible; reason text changed; the 0:0 notice is gone), and the stylesheet notice.
 
@@ -1206,8 +1206,8 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 
 ### 2026-12-17 — Phase 5: S3 (scanner-side verification of one Angular finding)
 
-- **Status:** Ready for review. S4 (the `ScannerIntegration` method) and Bradley's adoption not started.
-- **Branch / commit:** `Angular_Integration` @ `d8bcce3` (S0–S2, committed by Matthew), S3 uncommitted. Baseline: clean tree; `npm test` 500 of 500.
+- **Status:** Implemented; committed by Matthew as `53e7194` (2026-12-17). Developer review pending.
+- **Branch / commit:** `Angular_Integration`, `53e7194` on top of `d8bcce3` (S0–S2). Baseline: clean tree; `npm test` 500 of 500.
 - **Summary:**
   - `verifyAngularFinding(source, fileUri, documentVersion, request, options)` in `src/accessibility/findingVerification.ts`, which is pure and has no VS Code dependency.
   - Input:
@@ -1293,7 +1293,51 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
   - The verifier scans the template twice (before and after the edit).
   - Verdicts are Angular-only; HTML/CSHTML keep the existing fix-workflow verification, including its known scope-escape gap.
 - **Developer review:** Pending.
-- **Next action:** Matthew reviews S3. S4 (the `ScannerIntegration.verifyFinding` method and the handoff to Bradley) must not start without approval.
+- **Next action:** see the S4 entry.
+
+### 2026-12-17 — Phase 5: S4 (`ScannerIntegration.verifyFinding`)
+
+- **Status:** Ready for review. Bradley's adoption in the Apply workflow not started; `fixProposals.ts`, `agentUI.ts` and `prototype/` are unchanged.
+- **Branch / commit:** `Angular_Integration` @ `53e7194` (S3, committed by Matthew), S4 uncommitted. Baseline: clean tree; `npm test` 507 of 507.
+- **Summary:**
+  - `ScannerIntegration.verifyFinding(document, request): FindingVerification` (additive) takes the complete S3 context: `finding` (an `IssueContext` fits), `edit` (the applied `ProposedFix`) and `confirmedVersion`.
+  - It is synchronous. It reads `document.version` and then `getText()` with no asynchronous step between them, and classifies with the same `templates.classify()` and `compiler.state()` as `scanDocument()`.
+  - It returns the scanner's `FindingVerification` unchanged (status, `detail`, `reviewFlags`, `issue`, `notice`, `scope`) as a frozen copy.
+  - It never calls `results.set()`, fires `onDidChangeScan`, touches diagnostics or cancels a pending rescan.
+  - A closed document is `unavailable`; an unsupported file type or a non-Angular classification is `unsupported`.
+  - Changes across asynchronous work are caught by the version check: any change after `confirmedVersion` is `stale`.
+- **S3 refinements found during integration (`findingVerification.ts`):**
+  - An `unclassified` document (index still initializing) is now `unavailable` with the index's reason. It was `unsupported`, which would have sent a possible Angular template to the HTML/Razor verification.
+  - An unavailable compiler's reason is now included in `detail`.
+- **Files changed:**
+  - `src/types/scannerIntegration.ts`: the method and its contract.
+  - `src/currentPageScanning.ts`: implementation and `frozenVerification()`.
+  - `src/accessibility/findingVerification.ts`: the refinements above.
+  - `tests/angularTemplates.test.cjs`: 5 integration tests through the real current-page scanner, shared result store and compiler.
+  - `scripts/acceptance/edh-runner.cjs`: check #25.
+  - Docs: `docs/scanner-reference.md` (API, request fields, verdict-handling table, usage example), `acceptance-testing.md`, this document and `implementation-plan.md`.
+- **Tests / commands / actual results:**
+  - `npm run typecheck` exit 0; `npm test` 512 of 512 (507 existing, unchanged + 5 new).
+  - New tests:
+    - a genuine fix in a partial template is `resolved` and equals the direct scanner result; nothing is published, and the pending automatic rescan still runs afterwards;
+    - `remains`, `undecided`, `out-of-scope` (`conservative`, `not-applicable` for a complete `div` → `button`) with their details;
+    - `decorative-image` flags (frozen);
+    - a change after confirmation (across an `await`) is `stale`;
+    - a forged later `confirmedVersion` with a changed replacement, another finding, another version, another file, or a wrong `originalText` is `mismatch`;
+    - a closed document is `unavailable`;
+    - an unavailable compiler (with its reason) and a loading compiler are `unavailable`;
+    - HTML, Razor and non-HTML files are `unsupported`; a pending classification is `unavailable`.
+  - `npm run acceptance:angular` (VS Code 1.151.0): 26 of 26.
+    - New check #25: after a real `WorkspaceEdit` added an `alt` to `gallery.component.html`'s image, `api.verifyFinding` returned `resolved` at the confirmed version 2 with no review flags. The template stays partial, so the existing workflow would only report "applied". The latest scan and Problems were unchanged by the call.
+    - Checks 22–24 measured 338 ms, 0 publications and 85 ms.
+  - Normal scan output: `scanner.ts`, the detectors and the scan paths were not changed in S4, so no golden comparison was needed.
+- **Limitations:**
+  - `confirmedVersion` is the caller's anchor. If a caller claims a later version than the one its confirmation saw, an unrelated later edit outside the replacement cannot be detected (the verdict then describes the current buffer); a change to the replacement is still `mismatch`.
+  - The finding's `IssueContext` must be captured before the edit is applied, because any buffer change removes stored contexts.
+  - `templates.classify()` records the URI for reclassification refreshes, as scanning does.
+  - Not manually verified by a person.
+- **Developer review:** Pending.
+- **Next action:** Matthew reviews S4. Bradley adopts `verifyFinding` in `approve()` (handoff in Section 5 and in `docs/scanner-reference.md`). Until then, the Apply workflow is unchanged.
 
 ### Entry template (copy for future sessions)
 
@@ -1382,4 +1426,5 @@ The detailed steps below remain for reference; the automated harness verified th
    - Record the results for 4.8 in Section 1 and the log entry.
 3. After 4.8 is approved: Phase 4 is complete when its acceptance criteria hold (Section 1). Phase 5 (scanner integration validation, including the Bradley items in Section 5) must not start without approval. *(2026-12-17: Matthew approved slices S0–S2, now Ready for review; see the Phase 5 log entry.)*
 4. **Phase 5 review:** review `removeFiles()` and `isSameOrWithin()` in `src/scanResults.ts`, the removal listener in `registerCurrentPageScanning()`, and the removal checks in `scanRepositoryFiles()`. Then decide the open S3/S4 items in the Phase 5 log entry. Optional manual check in **Run OPS AODA Agent (manual Angular copy)** (**pending**; the automated acceptance checks 18–24 cover the same behaviour without a person): run **OPS AODA: Scan Repository**; rename `status.component.html` in the Explorer; delete `legacy/contact.cshtml` from a terminal. Problems should drop both files' entries and not bring them back. Pending-rescan cancellation depends on sub-second timing, so it is covered only by the automated checks 22–24. Record the result as manual evidence.
-5. **Phase 5 S3 review:** `verifyAngularFinding()` and `correspondingElement()` in `src/accessibility/findingVerification.ts`; `evaluateAngularTarget()` and the rules' `confirmable` facts in `src/accessibility/angularDetectors.ts`; the corrected examples in the S3 log entry. S4 must not start without approval.
+5. **Phase 5 S3 review:** `verifyAngularFinding()` and `correspondingElement()` in `src/accessibility/findingVerification.ts`; `evaluateAngularTarget()` and the rules' `confirmable` facts in `src/accessibility/angularDetectors.ts`; the corrected examples in the S3 log entry.
+6. **Phase 5 S4 review:** `verifyFinding` in `registerCurrentPageScanning()` (`src/currentPageScanning.ts`), its contract in `src/types/scannerIntegration.ts`, and the handoff section "Angular finding verification" in `docs/scanner-reference.md` before sharing it with Bradley.

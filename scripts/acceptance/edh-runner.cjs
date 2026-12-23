@@ -220,10 +220,47 @@ async function scenarios() {
     `${JSON.stringify(byFile)}; contact.cshtml ${contactProblems} Problems`,
     same(byFile, expected.findingsByFile) && contactProblems === expected.findingsByFile["contact.cshtml"]);
 
+  await verificationScenario({ api, open, scan, problems: (uri) => vscode.languages.getDiagnostics(uri).length });
   await lifecycleScenarios({ api, file, open, scan, problems: (uri) => vscode.languages.getDiagnostics(uri).length });
 
   const dirty = vscode.workspace.textDocuments.filter((document) => document.isDirty).map((document) => document.uri.toString());
   check("no document left modified", "[]", JSON.stringify(dirty), dirty.length === 0);
+}
+
+/**
+ * Phase 5 S4: the exported ScannerIntegration.verifyFinding on a real buffer, with the real classification index
+ * and compiler. gallery.component.html is partial (an unrelated undecided check), so the existing workflow could
+ * only report "applied"; the verdict for this one finding is decided. Verification must not publish anything.
+ */
+async function verificationScenario({ api, open, scan, problems }) {
+  const page = await open("workspace/src/app/gallery/gallery.component.html");
+  const snapshot = await scan();
+  const issue = snapshot.issues.find((candidate) => candidate.ruleId === "image-text-alternative");
+  const finding = issue && api.getIssueContext(issue.id);
+  const range = issue && new vscode.Range(issue.range.startLine, issue.range.startCharacter, issue.range.endLine, issue.range.endCharacter);
+  const replacementText = finding ? finding.originalText.replace(/^<img/, '<img alt="Gallery preview"') : "";
+  const edit = new vscode.WorkspaceEdit();
+  if (range) edit.replace(page.document.uri, range, replacementText);
+  const applied = !!range && await vscode.workspace.applyEdit(edit);
+  // The fix workflow confirms the buffer after applying; this is the version it would pass.
+  const confirmedVersion = page.document.version;
+  const confirmed = applied && page.document.getText(new vscode.Range(range.start, page.document.positionAt(
+    page.document.offsetAt(range.start) + replacementText.length))) === replacementText;
+  const before = { latest: api.getLatestScan(), problems: problems(page.document.uri) };
+  const result = finding && api.verifyFinding(page.document, {
+    finding,
+    edit: { issueId: issue.id, fileUri: issue.fileUri, range: issue.range, originalText: finding.originalText, replacementText,
+      documentVersion: finding.documentVersion, explanation: issue.message },
+    confirmedVersion,
+  });
+  const untouched = api.getLatestScan() === before.latest && problems(page.document.uri) === before.problems;
+  check("verifyFinding: a genuine fix in a partial template is resolved, and nothing is published",
+    `partial scan; resolved at version ${confirmedVersion}; no review flags; latest scan and Problems unchanged`,
+    `${snapshot.status} scan; applied ${applied}, confirmed ${confirmed}; ${result ? `${result.status} at version ${result.documentVersion}; flags ${JSON.stringify(result.reviewFlags)}` : "no finding"}; ` +
+    `unchanged ${untouched}`,
+    snapshot.status === "partial" && confirmed && result?.status === "resolved" && result.documentVersion === confirmedVersion &&
+    JSON.stringify(result.reviewFlags) === "[]" && untouched);
+  await vscode.commands.executeCommand("workbench.action.files.revert");
 }
 
 /**
