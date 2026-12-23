@@ -1,0 +1,15 @@
+<form class="profile" [formGroup]="profileForm">
+  <input type="text" formControlName="nickname">
+  <label for="email">Email</label>
+  <input id="email" type="email" formControlName="email">
+  <label>Phone <input type="tel" formControlName="phone"></label>
+  <label for="city">City</label>
+  <input id="town" formControlName="city">
+  <input [id]="countryId" formControlName="country"><label for="country">Country</label>
+  <mat-form-field><mat-label>Postal code</mat-label><input matInput formControlName="postal"></mat-form-field>
+  <select formControlName="province"></select>
+  <textarea [attr.aria-label]="notesLabel" formControlName="notes"></textarea>
+  <input type="hidden" formControlName="token">
+  @if (showAlias) { <label for="alias">Alias</label> }
+  <input id="alias" [(ngModel)]="alias">
+</form>

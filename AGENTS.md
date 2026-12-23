@@ -244,6 +244,10 @@ Relevant test files:
 - `tests/repositoryScanning.test.cjs`
 - `tests/scanResults.test.cjs`
 - `tests/fixProposals.test.cjs`
+- `tests/angularTemplates.test.cjs`
+- `tests/angularParsing.test.cjs`
+- `tests/angularValues.test.cjs`
+- `tests/angularDetectors.test.cjs`
 
 Use detector tests for rule changes.
 
@@ -288,9 +292,12 @@ For changes affecting VS Code commands, Problems, or automatic rescanning:
 
 Use the existing **Run OPS AODA Agent** F5 configuration.
 
+For manual checks that edit Angular or legacy fixtures, use **Run OPS AODA Agent (manual Angular copy)**. It recreates a disposable copy of the fixtures at `%TEMP%\ops-aoda-manual` (`npm run manual:workspace`) on every launch. Never edit tracked files under `tests/fixtures` for manual testing.
+
 Consult:
 - `README.md`
 - `tests/fixtures/legacy/README.md`
+- `tests/fixtures/angular/README.md`
 
 Perform relevant smoke checks and compare expected outcomes.
 

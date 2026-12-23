@@ -1,7 +1,20 @@
 import { parse, type DefaultTreeAdapterMap } from "parse5";
-import type { AccessibilityIssue, ScanOutcome, CoverageNotice } from "../types/accessibility";
+import type { AccessibilityIssue, ScanOutcome, CoverageNotice, ScanOptions, TemplateClassification } from "../types/accessibility";
+import { createLineMap, parseAngularTemplate } from "./angular";
+import type { AngularCompilerState } from "./angularCompiler";
+import { analyzeAngularTemplate } from "./angularDetectors";
+import {
+  ARIA_HIDDEN_FOCUSABLE_MESSAGE, BUTTON_NAME_MESSAGE, clickableLacksKeyboardSupport, clickableMessage, createIssueCollector,
+  duplicateIdMessage, headingOrderMessage, headingSkips,
+  contrastTooLow, inlineContrastMessage, relLoadsStylesheet,
+  EMBEDDED_CONTENT_TAGS, emptyHeadingMessage, FORM_CONTROL_NAME_MESSAGE, IFRAME_NAME_MESSAGE, iframeLacksName,
+  IMAGE_TEXT_ALTERNATIVE_MESSAGE, imageLacksTextAlternative, imageMayNameContent, isAriaHiddenTrue, isFocusable,
+  isNativelyFocusable, isPositiveTabIndex, isSupportedFormControl, isCaptionsKind, MEDIA_CAPTIONS_MESSAGE,
+  tableLacksHeaders, TABLE_HEADERS_MESSAGE,
+  LINK_NAME_MESSAGE, NAMING_ATTRIBUTES, NON_CONTENT_TAGS, parseTabIndex, positiveTabIndexMessage,
+} from "./detectorCore";
 import { readInlineContrast } from "./inlineContrast";
-import { getRule, INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
+import { INLINE_TEXT_CONTRAST_RULE_ID } from "./rules";
 import { hasUnsupportedRazorText, prepareRazor } from "./razor";
 
 type Node = DefaultTreeAdapterMap["node"];
@@ -83,7 +96,7 @@ function hasUnsupportedRazor(source: string, nodes: Element[], isRazor: boolean,
 
 function hasStylesheet(node: Element): boolean {
   return node.tagName === "style" || (node.tagName === "link" && node.attrs.some(({ name, value }) =>
-    name === "rel" && value.toLowerCase().split(/[\t\r\n\f ]+/).includes("stylesheet")));
+    name === "rel" && relLoadsStylesheet(value)));
 }
 
 function findInlineContrast(source: string, paragraph: Element) {
@@ -97,7 +110,7 @@ function findInlineContrast(source: string, paragraph: Element) {
   }
 
   const contrast = readInlineContrast(source.slice(style.startOffset, style.endOffset));
-  if (!contrast || contrast.ratio >= 3) return;
+  if (!contrast || !contrastTooLow(contrast.ratio)) return;
 
   const startOffset = style.startOffset + contrast.foreground.offset;
   const length = contrast.foreground.value.length;
@@ -105,12 +118,10 @@ function findInlineContrast(source: string, paragraph: Element) {
   const prefixLines = source.slice(style.startOffset, startOffset).split(/\r\n|\r|\n/);
   const line = style.startLine + prefixLines.length - 1;
   const col = (prefixLines.length === 1 ? style.startCol : 1) + prefixLines.at(-1)!.length;
-  const rounded = contrast.ratio.toFixed(2);
-  const ratio = rounded === "3.00" ? String(contrast.ratio) : rounded;
   return {
     location: { startOffset, endOffset: startOffset + length, startLine: line, endLine: line,
       startCol: col, endCol: col + length },
-    message: `Declared foreground ${contrast.foreground.value} on background ${contrast.background} measures ${ratio}:1. `,
+    message: inlineContrastMessage(contrast.foreground.value, contrast.background, contrast.ratio),
   };
 }
 
@@ -131,7 +142,7 @@ function isExcluded(node: Element, includePresentationRole = true): boolean {
 
 function hasNamingAttribute(node: Element): boolean {
   return node.attrs.some(({ name, value }) =>
-    ["aria-label", "aria-labelledby", "title"].includes(name) && value.trim() !== "",
+    NAMING_ATTRIBUTES.includes(name) && value.trim() !== "",
   );
 }
 
@@ -164,7 +175,7 @@ function mayHaveNameFromContent(element: Element, ignoredControl?: Element): boo
     // may therefore be a runtime name, not proof that the runtime name is valid.
     if ("value" in node && node.value.trim() !== "") return true;
     if (!("tagName" in node)) continue;
-    if (["script", "style", "template"].includes(node.tagName)) continue;
+    if (NON_CONTENT_TAGS.includes(node.tagName)) continue;
     // Tag Helpers/server controls and dynamic attributes may generate names or
     // alter visibility. They are uncertain, not confirmed empty content.
     // A simple dynamic href changes the destination, not the naming content.
@@ -175,13 +186,12 @@ function mayHaveNameFromContent(element: Element, ignoredControl?: Element): boo
     // Presentation roles remove semantics, not the text of a nested span.
     if (isExcluded(node, false)) continue;
     if (node.namespaceURI !== "http://www.w3.org/1999/xhtml" || node.tagName.includes("-")) return true;
-    if (["input", "select", "textarea", "object", "iframe", "canvas", "audio", "video"].includes(node.tagName)) return true;
+    if (EMBEDDED_CONTENT_TAGS.includes(node.tagName)) return true;
     if (node.tagName === "img" && isExcluded(node)) continue;
     if (node !== element && hasNamingAttribute(node)) return true;
     if (node.tagName === "img") {
       const alt = node.attrs.find(({ name }) => name === "alt");
-      // Missing alt has possible filename fallback; the image rule handles it.
-      if (!alt || alt.value.trim() !== "") return true;
+      if (imageMayNameContent(alt !== undefined, alt !== undefined && alt.value.trim() !== "")) return true;
       continue;
     }
     for (const child of node.childNodes) pending.push(child);
@@ -189,14 +199,8 @@ function mayHaveNameFromContent(element: Element, ignoredControl?: Element): boo
   return false;
 }
 
-function isSupportedFormControl(node: Element): boolean {
-  if (node.tagName === "select" || node.tagName === "textarea") return true;
-  if (node.tagName !== "input") return false;
-  const type = node.attrs.find(({ name }) => name === "type")?.value.toLowerCase() ?? "text";
-  // Button inputs have different naming rules and remain outside this subset.
-  return ["", "text", "password", "email", "search", "tel", "url", "number",
-    "checkbox", "radio", "file", "range", "color", "date", "datetime-local",
-    "month", "time", "week"].includes(type);
+function supportedFormControl(node: Element): boolean {
+  return isSupportedFormControl(node.tagName, node.attrs.find(({ name }) => name === "type")?.value);
 }
 
 /** Recognize a name or uncertainty before reporting a supported field. */
@@ -259,7 +263,7 @@ function hasCaptionsTrack(video: Element): boolean {
     if (!("tagName" in node)) continue;
     if (
       node.tagName === "track" &&
-      node.attrs.some(({ name, value }) => name === "kind" && value.trim().toLowerCase() === "captions")
+      node.attrs.some(({ name, value }) => name === "kind" && isCaptionsKind(value))
     ) {
       return true;
     }
@@ -268,17 +272,10 @@ function hasCaptionsTrack(video: Element): boolean {
   return false;
 }
 
-function isNativelyFocusable(node: Element): boolean {
-  if (node.attrs.some(({ name }) => name === "disabled")) return false;
-  if (["button", "select", "textarea", "iframe"].includes(node.tagName)) return true;
-  if (node.tagName === "input") {
-    const type = node.attrs.find(({ name }) => name === "type")?.value.trim().toLowerCase();
-    return type !== "hidden";
-  }
-  if (node.tagName === "a") {
-    return node.attrs.some(({ name }) => name === "href");
-  }
-  return false;
+function nativelyFocusable(node: Element): boolean {
+  const has = (attribute: string) => node.attrs.some(({ name }) => name === attribute);
+  const type = node.attrs.find(({ name }) => name === "type")?.value.trim().toLowerCase();
+  return isNativelyFocusable(node.tagName, has("disabled"), type === "hidden", has("href"));
 }
 
 /**
@@ -321,36 +318,8 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
   const labels = nodes.filter((node) => node.tagName === "label");
   const checkContrast = isHtml && !nodes.some(hasStylesheet);
 
-  const issues: AccessibilityIssue[] = [];
-  const seen = new Set<string>();
-
-  function addIssue(
-    ruleId: string,
-    location: { startOffset: number; endOffset: number; startLine: number; startCol: number; endLine: number; endCol: number },
-    message: string,
-  ) {
-    const rule = getRule(ruleId);
-    if (!rule) throw new Error(`Missing ${ruleId} rule metadata`);
-    const id = JSON.stringify([fileUri, rule.id, location.startOffset, location.endOffset]);
-    if (seen.has(id)) return;
-    seen.add(id);
-    issues.push({
-      id,
-      ruleId: rule.id,
-      title: rule.title,
-      message: message + rule.remediation,
-      fileUri,
-      range: {
-        startLine: location.startLine - 1,
-        startCharacter: location.startCol - 1,
-        endLine: location.endLine - 1,
-        endCharacter: location.endCol - 1,
-      },
-      category: rule.category,
-      severity: rule.severity,
-      wcagCriteria: rule.wcagCriteria,
-    });
-  }
+  const collector = createIssueCollector(fileUri);
+  const addIssue = collector.add;
 
   // 1. Element-level checks
   for (const node of nodes) {
@@ -359,17 +328,11 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     if (!startTag || unreliableTags.some(offset => offset >= startTag.startOffset && offset <= startTag.endOffset)) continue;
 
     // Rule: aria-hidden-focusable (must run before isExcluded, which skips aria-hidden="true")
-    const isAriaHidden = node.attrs.some(({ name, value }) =>
-      name === "aria-hidden" && value.trim().toLowerCase() === "true",
-    );
+    const isAriaHidden = node.attrs.some(({ name, value }) => name === "aria-hidden" && isAriaHiddenTrue(value));
     if (isAriaHidden && !node.attrs.some(({ name }) => name === "hidden" || name === "runat" || name.startsWith("asp-"))) {
-      const tabIndexAttr = node.attrs.find(({ name }) => name === "tabindex")?.value.trim();
-      const tabIndexNum = tabIndexAttr !== undefined && /^-?\d+$/.test(tabIndexAttr) ? Number(tabIndexAttr) : undefined;
-      const focusable =
-        (tabIndexNum !== undefined && tabIndexNum >= 0) ||
-        (tabIndexNum === undefined && isNativelyFocusable(node));
-      if (focusable) {
-        addIssue("aria-hidden-focusable", startTag, 'Focusable element has aria-hidden="true". ');
+      const tabIndex = parseTabIndex(node.attrs.find(({ name }) => name === "tabindex")?.value);
+      if (isFocusable(tabIndex, nativelyFocusable(node))) {
+        addIssue("aria-hidden-focusable", startTag, ARIA_HIDDEN_FOCUSABLE_MESSAGE);
       }
     }
 
@@ -393,32 +356,32 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     if (isExcluded(node)) continue;
 
     // Rule: tabindex-positive
-    const tabIndexVal = node.attrs.find(({ name }) => name === "tabindex")?.value.trim();
-    if (tabIndexVal && /^\d+$/.test(tabIndexVal) && Number(tabIndexVal) > 0) {
-      addIssue("tabindex-positive", startTag, `Element uses positive tabindex="${tabIndexVal}". `);
+    const tabIndexVal = node.attrs.find(({ name }) => name === "tabindex")?.value;
+    if (tabIndexVal !== undefined && isPositiveTabIndex(tabIndexVal)) {
+      addIssue("tabindex-positive", startTag, positiveTabIndexMessage(tabIndexVal));
     }
 
     // Rule: clickable-non-interactive
     if ((node.tagName === "div" || node.tagName === "span") && node.attrs.some(({ name }) => name === "onclick")) {
       const hasTabIndex = node.attrs.some(({ name }) => name === "tabindex");
       const hasRole = node.attrs.some(({ name, value }) => name === "role" && value.trim() !== "");
-      if (!hasTabIndex || !hasRole) {
-        addIssue("clickable-non-interactive", startTag, `Clickable <${node.tagName}> is missing keyboard support (tabindex/role). `);
+      if (clickableLacksKeyboardSupport(hasTabIndex, hasRole)) {
+        addIssue("clickable-non-interactive", startTag, clickableMessage(node.tagName));
       }
     }
 
     // Rule: empty-heading
     if (/^h[1-6]$/.test(node.tagName)) {
       if (!mayHaveNameFromContent(node)) {
-        addIssue("empty-heading", startTag, `Heading <${node.tagName}> has no discernible text. `);
+        addIssue("empty-heading", startTag, emptyHeadingMessage(node.tagName));
       }
       continue;
     }
 
     // Rule: table-headers
     if (node.tagName === "table") {
-      if (hasDescendantTag(node, "td") && !hasDescendantTag(node, "th")) {
-        addIssue("table-headers", startTag, "Data table has no <th> header cells. ");
+      if (tableLacksHeaders(hasDescendantTag(node, "td"), hasDescendantTag(node, "th"))) {
+        addIssue("table-headers", startTag, TABLE_HEADERS_MESSAGE);
       }
       continue;
     }
@@ -426,7 +389,7 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     // Rule: media-captions
     if (node.tagName === "video") {
       if (!hasCaptionsTrack(node)) {
-        addIssue("media-captions", startTag, 'Video element has no <track kind="captions"> element. ');
+        addIssue("media-captions", startTag, MEDIA_CAPTIONS_MESSAGE);
       }
       continue;
     }
@@ -443,28 +406,27 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
       ruleId = INLINE_TEXT_CONTRAST_RULE_ID;
       ({ location, message } = contrast);
     } else if (node.tagName === "img") {
-      if (node.attrs.some(({ name }) => name === "alt") || hasNamingAttribute(node)) continue;
+      if (!imageLacksTextAlternative(node.attrs.some(({ name }) => name === "alt"), hasNamingAttribute(node))) continue;
       ruleId = "image-text-alternative";
-      message = "Image has no recognized text alternative. ";
+      message = IMAGE_TEXT_ALTERNATIVE_MESSAGE;
     } else if (node.tagName === "button") {
       if (buttonMayHaveName(node, nodes)) continue;
       ruleId = "button-name";
-      message = "Button has no recognized accessible name. ";
+      message = BUTTON_NAME_MESSAGE;
     } else if (node.tagName === "a") {
       if (!node.attrs.some(({ name }) => name === "href") || mayHaveNameFromContent(node)) continue;
       ruleId = "link-name";
-      message = "Link has no recognized accessible name. ";
+      message = LINK_NAME_MESSAGE;
     } else if (node.tagName === "iframe") {
-      if (hasNamingAttribute(node)) continue;
-      if (node.attrs.some(({ name, value }) =>
-        name === "role" || (name === "aria-hidden" && value.includes("@")),
-      )) continue;
+      if (!iframeLacksName(hasNamingAttribute(node), node.attrs.some(({ name }) => name === "role"))) continue;
+      // A Razor-dynamic aria-hidden may hide the frame.
+      if (node.attrs.some(({ name, value }) => name === "aria-hidden" && value.includes("@"))) continue;
       ruleId = "iframe-name";
-      message = "Iframe has no recognized accessible name. ";
+      message = IFRAME_NAME_MESSAGE;
     } else if (["input", "select", "textarea"].includes(node.tagName)) {
-      if (!isSupportedFormControl(node) || formControlMayHaveName(node, nodes, labels)) continue;
+      if (!supportedFormControl(node) || formControlMayHaveName(node, nodes, labels)) continue;
       ruleId = "form-control-name";
-      message = "Form control has no recognized label or naming attribute. ";
+      message = FORM_CONTROL_NAME_MESSAGE;
     } else {
       const language = node.attrs.find(({ name }) => name === "lang");
       if (language && language.value.trim() !== "") continue;
@@ -520,11 +482,11 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
   let prevHeadingLevel = 0;
   for (const heading of headings) {
     const level = Number(heading.tagName[1]);
-    if (prevHeadingLevel > 0 && level > prevHeadingLevel + 1) {
+    if (prevHeadingLevel > 0 && headingSkips(prevHeadingLevel, level)) {
       addIssue(
         "heading-order",
         heading.sourceCodeLocation!.startTag!,
-        `Heading level skipped from <h${prevHeadingLevel}> to <h${level}>. `,
+        headingOrderMessage(prevHeadingLevel, level),
       );
     }
     prevHeadingLevel = level;
@@ -544,18 +506,57 @@ function analyzeSource(source: string, fileUri: string): ScanOutcome {
     if (group.length < 2) continue;
     group.sort((a, b) => a.sourceCodeLocation!.startTag!.startOffset - b.sourceCodeLocation!.startTag!.startOffset);
     for (const dup of group.slice(1)) {
-      addIssue("duplicate-id", dup.sourceCodeLocation!.startTag!, `Duplicate id="${idVal}" found in document. `);
+      addIssue("duplicate-id", dup.sourceCodeLocation!.startTag!, duplicateIdMessage(idVal));
     }
   }
 
-  const findings = issues.sort((a, b) => a.range.startLine - b.range.startLine || a.range.startCharacter - b.range.startCharacter);
+  const findings = collector.sorted();
   return notices.length
     ? { status: "partial", issues: findings, notices, reason: notices.map(notice => notice.message).join(" ") }
     : { status: "analyzed", issues: findings };
 }
 
-export function scanAccessibilityOutcome(source: string, fileUri: string): ScanOutcome {
+/**
+ * Angular templates are parsed with the Angular compiler and never fall back to
+ * the HTML parser. Adapted detectors run on the parsed template.
+ */
+function angularOutcome(source: string, fileUri: string, template: Extract<TemplateClassification, { kind: "angular" }>,
+  compiler: AngularCompilerState | undefined): ScanOutcome {
+  const name = template.source.split("/").at(-1)!;
+  const evidence = template.evidence === "templateUrl"
+    ? `referenced by templateUrl in ${name}`
+    : `*.component.html in a project configured by ${name}`;
+  const skip = (detail: string): ScanOutcome =>
+    ({ status: "skipped", issues: [], reason: `Angular component template (${evidence}). ${detail}` });
+  if (!compiler) return skip("The Angular template parser is not initialized, so no checks were run.");
+  if (compiler.status === "loading") return skip("The Angular template parser is still loading, so no checks were run.");
+  if (compiler.status === "unavailable") return skip(`${compiler.reason} No checks were run.`);
+
+  const parsed = parseAngularTemplate(compiler.compiler, source, fileUri);
+  if (parsed.status === "invalid") {
+    const [first, ...others] = parsed.errors;
+    const { line, character } = createLineMap(source)(first!.span.start);
+    const more = others.length ? ` (${others.length} more ${others.length === 1 ? "error" : "errors"})` : "";
+    return skip(`Angular template parse error at line ${line + 1}, column ${character + 1}: ${first!.message}${more}. No checks were run.`);
+  }
+  const { issues, notices } = analyzeAngularTemplate(source, fileUri, parsed.template);
+  // Every applicable check ran within its supported scope. Undecided checks make the outcome partial;
+  // document-level rules are not applicable to component templates (E9). Zero findings is not compliance.
+  if (notices.length === 0) return { status: "analyzed", issues };
+  const count = notices.length;
+  return {
+    status: "partial",
+    issues,
+    notices,
+    reason: `Angular component template (${evidence}). ${count} ${count === 1 ? "check" : "checks"} could not be decided by static analysis.`,
+  };
+}
+
+export function scanAccessibilityOutcome(source: string, fileUri: string, options?: ScanOptions): ScanOutcome {
+  const template = options?.template;
+  if (template?.kind === "unclassified") return { status: "skipped", issues: [], reason: template.reason };
   try {
+    if (template?.kind === "angular") return angularOutcome(source, fileUri, template, options?.angularCompiler);
     return analyzeSource(source, fileUri);
   } catch (error) {
     return { status: "failed", issues: [], reason: error instanceof Error ? error.message : "Unexpected scanner error." };

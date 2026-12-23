@@ -70,7 +70,10 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test tests/scanner.test.cjs tests/inlineContrast.test.cjs tests/currentPageScanning.test.cjs tests/repositoryScanning.test.cjs tests/scanResults.test.cjs tests/fixProposals.test.cjs tests/agentSidebar.test.cjs"
+    "manual:workspace": "node scripts/manual-workspace.cjs",
+    "benchmark:angular": "npm run build && node scripts/benchmark-angular.cjs",
+    "acceptance:angular": "npm run build && node scripts/acceptance-angular.cjs",
+    "test": "npm run build && node --test tests/scanner.test.cjs tests/inlineContrast.test.cjs tests/currentPageScanning.test.cjs tests/repositoryScanning.test.cjs tests/scanResults.test.cjs tests/fixProposals.test.cjs tests/agentSidebar.test.cjs tests/angularTemplates.test.cjs tests/angularParsing.test.cjs tests/angularValues.test.cjs tests/angularDetectors.test.cjs"
   },
   "repository": {
     "type": "git",
@@ -90,6 +93,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "@angular/compiler": "18.2.14",
     "parse5": "^7.3.0"
   }
 }

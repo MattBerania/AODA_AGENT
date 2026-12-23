@@ -6,6 +6,12 @@
       "script": "build",
       "problemMatcher": "$tsc",
       "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "type": "npm",
+      "script": "manual:workspace",
+      "problemMatcher": [],
+      "dependsOn": "npm: build"
     }
   ]
 }

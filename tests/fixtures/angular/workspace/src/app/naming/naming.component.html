@@ -1,0 +1,13 @@
+<section class="naming">
+  <h2></h2>
+  <h2>{{ title }}</h2>
+  <button type="button" (click)="close()"><span class="icon"></span></button>
+  <button type="button"><mat-icon>close</mat-icon></button>
+  <button type="button">Save {{ count }}</button>
+  <a routerLink="/help"></a>
+  <a [routerLink]="link">Help</a>
+  <a routerLink="/home"><img src="/assets/home.svg" alt=""></a>
+  <a routerLink="/profile"><img src="/assets/me.png" [alt]="userName"></a>
+  <button type="button">@if (saving) { Saving } @else { Save }</button>
+  <h3 [hidden]="collapsed"></h3>
+</section>

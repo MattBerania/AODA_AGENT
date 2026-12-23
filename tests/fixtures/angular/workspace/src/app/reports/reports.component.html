@@ -1,0 +1,29 @@
+<section class="reports">
+  <table class="totals">
+    <tr><td>Total</td><td>{{ total }}</td></tr>
+  </table>
+  <table class="orders">
+    <tr><th>Order</th><th>Status</th></tr>
+    @for (order of orders; track order.id) {
+      <tr><td>{{ order.id }}</td><td>{{ order.status }}</td></tr>
+    }
+  </table>
+  <table class="history">
+    <thead *ngIf="showHeader"><tr><th>Date</th></tr></thead>
+    <tr *ngFor="let entry of history"><td>{{ entry.date }}</td></tr>
+  </table>
+  <table mat-table [dataSource]="people">
+    <ng-container matColumnDef="name">
+      <th mat-header-cell *matHeaderCellDef>Name</th>
+      <td mat-cell *matCellDef="let person">{{ person.name }}</td>
+    </ng-container>
+    <tr mat-header-row *matHeaderRowDef="columns"></tr>
+    <tr mat-row *matRowDef="let row; columns: columns"></tr>
+  </table>
+  <video src="/assets/intro.mp4" controls></video>
+  <video [src]="tourUrl" controls><track kind="captions" src="/assets/tour.vtt" srclang="en"></video>
+  <video src="/assets/demo.mp4" controls><track [kind]="demoKind" src="/assets/demo.vtt"></video>
+  <video src="/assets/help.mp4" controls>
+    @if (hasCaptions) { <track kind="captions" src="/assets/help.vtt"> }
+  </video>
+</section>

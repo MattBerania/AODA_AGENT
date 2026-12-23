@@ -1,0 +1,18 @@
+<header>
+  <img [src]="logoUrl" [alt]="title">
+  <h1>{{ title }}</h1>
+</header>
+<main>
+  @if (requests.length > 0) {
+    <ul>
+      @for (request of requests; track request.id) {
+        <li>{{ request.name }}</li>
+      } @empty {
+        <li>No requests</li>
+      }
+    </ul>
+  } @else {
+    <p>Nothing to approve.</p>
+  }
+  <button (click)="refresh()" [attr.aria-label]="'Refresh'"><span class="icon"></span></button>
+</main>

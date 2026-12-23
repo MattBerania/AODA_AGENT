@@ -32,7 +32,7 @@ function makeDocument(source, uriString = 'file:///demo/contact.cshtml') {
 }
 
 // Only the VS Code boundary is simulated. The real scanner processes the text.
-function makeHost(document, sharedResults = false) {
+function makeHost(document, sharedResults = false, templates = undefined, compiler = undefined) {
   const commands = new Map();
   const messages = { info: [], warning: [], error: [] };
   const collection = {
@@ -72,9 +72,16 @@ function makeHost(document, sharedResults = false) {
   }
   const events = {
     edits: new EventEmitter(), activeEditor: new EventEmitter(), closedDocument: new EventEmitter(),
+    deleted: new EventEmitter(), renamed: new EventEmitter(), watcherDeleted: new EventEmitter(),
   };
+  const watchers = [];
   const api = {
-    Uri: { parse: (value) => ({ path: new URL(value).pathname, toString: () => value }) },
+    Uri: {
+      parse(value) {
+        const url = new URL(value);
+        return { scheme: url.protocol.slice(0, -1), authority: url.host, path: url.pathname, toString: () => value };
+      },
+    },
     Range, Diagnostic, EventEmitter, EndOfLine: { LF: 1, CRLF: 2 },
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
     window: {
@@ -86,7 +93,14 @@ function makeHost(document, sharedResults = false) {
       showErrorMessage(message) { messages.error.push(message); return Promise.resolve(); },
     },
     workspace: {
-      onDidDeleteFiles: new EventEmitter().event,
+      onDidDeleteFiles: events.deleted.event,
+      onDidRenameFiles: events.renamed.event,
+      createFileSystemWatcher(glob, ignoreCreate, ignoreChange, ignoreDelete) {
+        const watcher = { glob, ignoreCreate, ignoreChange, ignoreDelete, onDidDelete: events.watcherDeleted.event,
+          disposed: false, dispose() { this.disposed = true; } };
+        watchers.push(watcher);
+        return watcher;
+      },
       onDidChangeTextDocument: events.edits.event,
       onDidCloseTextDocument: events.closedDocument.event,
     },
@@ -106,9 +120,9 @@ function makeHost(document, sharedResults = false) {
   };
   const context = { subscriptions: [] };
   const results = sharedResults ? registerWorkspaceScanResults(api, context) : undefined;
-  const integration = registerCurrentPageScanning(api, context, results);
+  const integration = registerCurrentPageScanning(api, context, results, templates, compiler);
   return {
-    api, collection, messages, context, commands, integration, events, results,
+    api, collection, messages, context, commands, integration, events, results, watchers,
     run: () => commands.get(SCAN_CURRENT_PAGE_COMMAND)(),
     edit(source, edited = api.window.activeTextEditor.document) {
       edited.getText = makeDocument(source, edited.uri.toString()).getText;

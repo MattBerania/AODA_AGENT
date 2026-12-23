@@ -1,0 +1,10 @@
+<section class="gallery">
+  <h2>Gallery</h2>
+  <img [src]="heroUrl">
+  @for (photo of photos; track photo.id) {
+    <img [src]="photo.url" [alt]="photo.caption">
+  } @empty {
+    <img src="/assets/empty.svg" [attr.alt]="emptyText">
+  }
+  <img src="/assets/divider.svg" alt="">
+</section>

@@ -756,3 +756,31 @@ test('partial demo scan publishes findings and immutable coverage in the current
   assert.equal(host.collection.entries.get(document.uri)[0].code, 'form-control-name');
   assert.match(host.messages.info[0], /partial scan/);
 });
+
+test('a deleted or renamed page cannot be restored by its pending automatic scan', (t) => {
+  const document = makeDocument('<img>', 'file:///demo/page.html');
+  const host = makeHost(document, true);
+  host.run();
+  assert.equal(host.collection.entries.size, 1);
+  host.edit('<img src="x">');
+  // Deleted outside VS Code with the buffer still open and active: the queued scan would otherwise publish it.
+  host.events.watcherDeleted.fire(host.api.Uri.parse('file:///demo/page.html'));
+  t.mock.timers.tick(SCAN_DEBOUNCE_MS);
+  assert.equal(host.integration.getLatestScan(), undefined);
+  assert.equal(host.results.getSnapshot(document.uri.toString()), undefined);
+  assert.equal(host.collection.entries.size, 0);
+
+  // A rename schedules a scan of the new document; removing the old path must not cancel it.
+  const renamed = makeDocument('<img>', 'file:///demo/renamed.html');
+  host.results.set(renamed, { status: 'analyzed', issues: [] });
+  host.switchTo(renamed);
+  host.events.renamed.fire({ files: [{
+    oldUri: host.api.Uri.parse('file:///demo/page.html'), newUri: host.api.Uri.parse('file:///demo/renamed.html'),
+  }] });
+  assert.equal(host.results.getSnapshot(renamed.uri.toString()), undefined, 'a replaced target result is stale');
+  t.mock.timers.tick(SCAN_DEBOUNCE_MS);
+  assert.equal(host.integration.getLatestScan().fileUri, 'file:///demo/renamed.html');
+  assert.equal(host.integration.getLatestScan().issues.length, 1);
+  assert.deepEqual([...host.collection.entries.keys()].map(String), ['file:///demo/renamed.html']);
+  assert.deepEqual(host.messages.error, []);
+});

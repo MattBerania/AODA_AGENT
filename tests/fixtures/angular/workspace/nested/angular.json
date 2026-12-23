@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "projects": {
+    "widget": {
+      "projectType": "library",
+      "root": "apps/widget",
+      "sourceRoot": "apps/widget/src"
+    }
+  }
+}
