@@ -1411,6 +1411,32 @@ Append one entry per meaningful session or phase milestone. Keep entries factual
 - **Developer review:** Pending.
 - **Next action:** Matthew reviews S5 and shares the Section 5 handoff and the scanner-reference guide with Bradley; reruns the acceptance suite after fully restarting VS Code; performs the pending manual checks (Section 8). Phase 5 stays In progress until those and Bradley's integration are done.
 
+### 2026-12-23 — Phase 5: acceptance check 22 (pending rescan + delete in VS Code) made deterministic
+
+- **Status:** Ready for review. Harness only: `scripts/acceptance/edh-runner.cjs` and `acceptance-testing.md`. No scanner, extension or test-suite change; the production debounce is unchanged.
+- **Branch / commit:** `main` @ `0955334` (PR #3 merged), clean before the change; uncommitted. VS Code 1.151.1.
+- **Report:** on merged `main`, the acceptance run passed 25 of 26. Check 22 failed: "delete event 815 ms after the last change; 0 publications; 0 Problems".
+- **Cause (the harness, not the scanner):**
+  - Check 22 used "the delete event arrived within 400 ms of the last change" as a stand-in for "the rescan was pending".
+  - A temporary timeline probe in the real host (not committed) measured VS Code's delete pipeline (`onWillDeleteFiles`, a contentless "no longer dirty" change, the disk delete, then `onDidDeleteFiles`) at 190–280 ms warm and 735 ms on the first delete of a session. In that cold case the rescan published at 426 ms, before `onWillDeleteFiles` at 448 ms.
+  - The reported 815 ms run, with 0 publications, is the opposite case: the timer was overdue but still queued behind the delete event, so the rescan was pending and was cancelled, yet the rule called it a failure.
+  - The original check, rerun 3 times, failed once (990 ms, 1 publication) and passed twice at 371 and 378 ms.
+  - The scanner left no stale publication or Problems entry in any run.
+- **Change:** check 22 now:
+  - warms the delete pipeline with a scratch file;
+  - establishes the pending state from events: in its own `onDidDeleteFiles` listener (the scanner's runs first in the same dispatch) it requires 0 publications, no editor switch, and the document still open and active;
+  - requires 0 publications, no current snapshot and 0 Problems after waiting well past the debounce;
+  - reports an attempt whose rescan ran first as "precondition not established" and repeats it on a fresh file (up to three); such an attempt never passes.
+- **Validation:** `npm run acceptance:angular`, 3 runs: 26 of 26 each. Check 22 established a pending rescan on the first file every time.
+- **Mutation checks** (temporary edits to `src/currentPageScanning.ts`, reverted; `git diff -- src` empty):
+  - debounce 50 ms: all three attempts "precondition not established", check failed;
+  - the removal cancellation, close cancellation, timer guard and editor-change rescheduling all removed: the pending attempt then saw a stale publication and a current snapshot, check failed;
+  - any one of those paths left in place prevents the stale publication.
+- **Limitations:**
+  - The check cannot attribute the cancellation to the removal listener, because VS Code closes the deleted file's editor; `npm test` and check 23 cover that listener.
+  - Check 24 (rename) still uses the wall-clock rule, unchanged here.
+- **Developer review:** Pending.
+
 ### Entry template (copy for future sessions)
 
 <!--

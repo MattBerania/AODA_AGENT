@@ -52,7 +52,8 @@ const EXPECTED = {
     unaffected: ["workspace/src/app/forms/forms.component.html", 3],
     deletedFile: ["legacy/contact.cshtml", 4],
     deletedFolder: ["workspace/src/app/reports", "reports.component.html", 2],
-    pendingDelete: "workspace/src/app/naming/naming.component.html",
+    pendingDelete: ["workspace/src/app/naming/naming.component.html", "workspace/src/app/app.component.html",
+      "workspace/nested/apps/widget/src/widget.component.html"],
     pendingExternalDelete: "workspace/src/app/interactions/interactions.component.html",
     pendingRename: ["workspace/src/app/gallery/gallery.component.html", "workspace/src/app/gallery/gallery-renamed.component.html", 1],
     debounceMs: 400,
@@ -331,32 +332,58 @@ async function lifecycleScenarios({ api, file, open, scan, problems }) {
       before === count && removed && problems(file(other)) === otherCount);
   }
   {
-    const page = await open(expected.pendingDelete);
-    const watch = published(page.document.uri);
-    // The debounce timer restarts at each content change, so the rescan is pending when the delete
-    // event arrives within the debounce interval of the last change (VS Code may revert a dirty file first).
-    let lastChange = 0;
-    let deletedAt = 0;
-    const changes = vscode.workspace.onDidChangeTextDocument((event) => {
-      if (event.document === page.document && event.contentChanges.length > 0) lastChange = Date.now();
-    });
-    const deletions = vscode.workspace.onDidDeleteFiles((event) => {
-      if (event.files.some((uri) => uri.toString() === page.document.uri.toString())) deletedAt = Date.now();
-    });
-    const pending = await pendingEdit(page);
-    const applied = await apply((edit) => edit.deleteFile(page.document.uri));
-    await sleep(1500);
-    changes.dispose();
-    deletions.dispose();
-    watch.dispose();
-    const gap = deletedAt - lastChange;
+    // VS Code's delete pipeline (onWillDeleteFiles participants, the disk delete) can take longer than the
+    // debounce, and an overdue timer can still be queued behind the delete event, so wall-clock time cannot tell
+    // whether the rescan was pending. It is established from events instead: the scanner's onDidDeleteFiles
+    // listener (registered at activation) runs before this one in the same dispatch, and a debounced rescan of
+    // the open, active page always publishes when it runs. A first delete warms the pipeline; an attempt whose
+    // rescan ran first is reported and repeated on a fresh file, never counted as cancelled.
+    const same = (uri) => (other) => other.toString() === uri.toString();
+    const scratch = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, "acceptance-warmup.txt");
+    const warmed = await apply((edit) => edit.createFile(scratch, { ignoreIfExists: true })) &&
+      await apply((edit) => edit.deleteFile(scratch, { ignoreIfNotExists: true }));
+    const attempts = [];
+    for (const relative of expected.pendingDelete) {
+      const page = await open(relative);
+      const uri = page.document.uri;
+      const watch = published(uri);
+      let editorChanged = false;
+      let atDeletion;
+      const subscriptions = [
+        vscode.window.onDidChangeActiveTextEditor(() => { if (!atDeletion) editorChanged = true; }),
+        vscode.workspace.onDidDeleteFiles((event) => {
+          if (atDeletion || !event.files.some(same(uri))) return;
+          atDeletion = { publications: watch.versions.length, editorChanged, closed: page.document.isClosed,
+            active: vscode.window.activeTextEditor?.document === page.document };
+        }),
+      ];
+      const invalidated = await pendingEdit(page);
+      const applied = await apply((edit) => edit.deleteFile(uri));
+      await until(() => atDeletion !== undefined, 5000);
+      // Well past the debounce: a rescan that was not cancelled would have published by now.
+      await sleep(expected.debounceMs + 1500);
+      for (const subscription of subscriptions) subscription.dispose();
+      watch.dispose();
+      const pending = !!atDeletion && invalidated && atDeletion.publications === 0 && !atDeletion.editorChanged &&
+        !atDeletion.closed && atDeletion.active;
+      attempts.push({
+        name: relative.split("/").at(-1), pending, applied,
+        detail: !atDeletion ? "delete event not received"
+          : `invalidated ${invalidated}; at deletion: ${atDeletion.publications} publications, editor switched ${atDeletion.editorChanged}, ` +
+            `open ${!atDeletion.closed && atDeletion.active ? "and active" : "false"}`,
+        publications: watch.versions.length, problems: problems(uri),
+        current: api.getLatestScan()?.fileUri === uri.toString(),
+      });
+      await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+      if (pending) break;
+    }
+    const final = attempts.at(-1);
     check("pending rescan cancelled by a delete in VS Code",
-      `rescan pending; delete event within ${expected.debounceMs} ms of the last change; 0 publications; 0 Problems`,
-      `pending ${pending}; applied ${applied}; delete event ${deletedAt ? `${gap} ms after the last change` : "not received"}; ` +
-      `${watch.versions.length} publications; ${problems(page.document.uri)} Problems`,
-      pending && applied && deletedAt > 0 && gap >= 0 && gap < expected.debounceMs && watch.versions.length === 0 &&
-      problems(page.document.uri) === 0);
-    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+      "rescan pending when the scanner processed the delete; then 0 publications, no current snapshot and 0 Problems",
+      `warm-up ${warmed}; ` + attempts.map((attempt) => `${attempt.name}: ${attempt.pending ? "pending" : "precondition not established"} ` +
+        `(${attempt.detail}); applied ${attempt.applied}; ${attempt.publications} publications; current snapshot ${attempt.current}; ` +
+        `${attempt.problems} Problems`).join(" / "),
+      final.pending && final.applied && final.publications === 0 && !final.current && final.problems === 0);
   }
   {
     const page = await open(expected.pendingExternalDelete);

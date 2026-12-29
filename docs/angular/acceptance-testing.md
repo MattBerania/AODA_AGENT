@@ -63,16 +63,55 @@ on 2026-12-17.
 | 19 | rename folder (VS Code): files beneath it lose their Problems; other folders keep theirs | — | Added 2026-12-17 |
 | 20 | delete file outside VS Code: the watcher removes its Problems | — | Added 2026-12-17 |
 | 21 | delete folder outside VS Code: files beneath it lose their Problems | — | Added 2026-12-17 |
-| 22 | pending rescan cancelled by a delete in VS Code | — | Added 2026-12-17. The rescan counts as pending only when the delete event arrives within the 400 ms debounce of the document's last change (VS Code may revert a dirty file first). It then requires zero publications for the deleted URI |
+| 22 | pending rescan cancelled by a delete in VS Code | — | Added 2026-12-17; revised 2026-12-23. Whether the rescan was pending is established from events, not wall-clock time (see below). Then requires 0 publications, no current snapshot and 0 Problems for the deleted URI |
 | 23 | delete outside VS Code during a pending rescan: no result remains | — | Added 2026-12-17. Watcher latency decides whether the rescan is cancelled or published and then removed, so only the final state is asserted. The report shows the number of publications (0 means cancelled) |
 | 24 | rename the active page during a pending rescan: old path removed, new path rescanned | — | Added 2026-12-17. Timed like #22 with the rename event; the renamed document's own scan must still run |
 | 25 | verifyFinding: a genuine fix in a partial template is resolved, and nothing is published | — | Added 2026-12-17 (Phase 5 S4). Calls the exported `ScannerIntegration.verifyFinding` after a real `WorkspaceEdit` adds an `alt` to `gallery.component.html`'s image (the template stays partial). Requires `resolved` at the confirmed version with no review flags, and the latest scan and Problems unchanged by the call. Runs before checks 18–24, which rename the gallery template |
 | 26 | no document left modified | disposable copy left unsaved | Renamed (was #18). The temporary run also compared the copy with the fixtures afterwards; now each run uses a fresh copy that is deleted, and this check makes the run fail if any edit stays unsaved or unreverted |
 
-Checks 22 and 24 depend on the delete or rename event arriving within the
-debounce interval. On a heavily loaded machine they can fail with a message
-showing the measured gap. Treat such a failure as "pending state not
-reproduced", not as a lifecycle defect, and rerun.
+**How check 22 establishes a pending rescan (revised 2026-12-23).** The first
+version treated "delete event within 400 ms of the last change" as proof that
+the rescan was pending. In practice that rule decided the result on VS Code's
+delete latency, not on scanner behaviour. A timeline probe in the real host
+showed why:
+- VS Code's delete pipeline (`onWillDeleteFiles`, a contentless "no longer
+  dirty" change, the disk delete, then `onDidDeleteFiles`) took 190–280 ms when
+  warm and 735 ms on the first delete of a session.
+- A debounced rescan that becomes due during that time either publishes first
+  (the precondition was never established) or stays queued behind the delete
+  event in a busy extension host (still pending, but more than 400 ms after the
+  last change).
+
+On the original check, 1 run in 3 failed (990 ms, 1 publication), and the other
+two passed at 371 and 378 ms.
+
+The check now:
+1. Warms the pipeline by creating and deleting a scratch file through
+   `WorkspaceEdit`.
+2. Makes an unsaved edit, which invalidates results and schedules the rescan,
+   then deletes the file through `WorkspaceEdit`.
+3. Records the state in its own `onDidDeleteFiles` listener. The scanner's
+   listener, registered at activation, has already handled the same event in
+   the same dispatch, and a debounced rescan of the open, active page always
+   publishes when it runs. So zero publications, no editor switch, and the
+   document still open and active at that moment mean the rescan was still
+   pending when the scanner processed the delete.
+4. Waits well past the debounce, then requires 0 publications, no current
+   snapshot and 0 Problems for the deleted URI.
+
+If the rescan ran first, the attempt is reported as "precondition not
+established" and repeated on a fresh file, up to three files. It is never
+counted as cancelled.
+
+Two limitations:
+- This check cannot tell which mechanism cancelled the rescan. VS Code closes
+  the deleted file's editor, so the scanner's removal listener, its close
+  handler, the timer's open/active guard and the editor-change rescheduling
+  all prevent a stale publication. The removal listener on its own is covered
+  by `npm test` and by check 23, where the deleted buffer stays open.
+- Check 24 (rename) still uses the wall-clock rule and can fail on a heavily
+  loaded machine with a message showing the measured gap. Treat such a failure
+  as "pending state not reproduced", not as a lifecycle defect, and rerun.
 
 A failed run also reports a "harness error" row if a scenario throws. That row
 is not counted as a check when every scenario completes.
