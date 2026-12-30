@@ -245,11 +245,11 @@ details.aoda-accordion > summary {
 .error-list {
     list-style: none;
     padding: 0;
-    margin: 5px 0 15px 0;
+    margin: 4px 0 15px 0;
 }
 
 .error-item {
-    padding: 10px 12px;
+    padding: 5px 12px 0 14px;
     margin-bottom: 8px;
     background-color: transparent;
 }
@@ -258,7 +258,7 @@ details.aoda-accordion > summary {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 8px;
+    margin-bottom: 4px;
 }
 
 .error-title-label {
@@ -267,25 +267,44 @@ details.aoda-accordion > summary {
     color: var(--vscode-foreground, #ffffff);
 }
 
-.error-badge {
-    background-color: var(--error-red);
+.fix-group {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.issue-count {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 7px;
+    border-radius: 4px;
+    background: #c72e2e;
     color: #ffffff;
-    font-size: 11px;
-    font-weight: bold;
-    padding: 2px 6px;
-    border-radius: 10px;
-    line-height: 1.2;
+    font-size: 11.5px;
+    font-weight: 600;
+    min-width: 22px;
+    justify-content: center;
+}
+
+.error-badge {
+    flex-shrink: 0;
+    padding: 3px 10px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--btn-bg) 15%, transparent);
+    color: var(--vscode-foreground);
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
 }
 
 .badge-btn {
-    border: none;
+    border: 1px solid var(--btn-bg);
     cursor: pointer;
-    transition: transform 0.12s ease, filter 0.12s ease;
 }
 
 .badge-btn:hover {
-    transform: scale(1.12);
-    filter: brightness(1.15);
+    background: color-mix(in srgb, var(--btn-bg) 28%, transparent);
 }
 
 .error-line-container {
@@ -325,9 +344,9 @@ details.aoda-accordion > summary {
 }
 
 .fix-all-btn {
-    background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground);
-    border: 1px solid var(--vscode-button-border, transparent);
+    background: color-mix(in srgb, var(--btn-bg) 15%, transparent);
+    border: 1px solid var(--btn-bg);
+    color: var(--vscode-foreground);
     border-radius: 4px;
     padding: 6px 12px;
     font-size: 12px;
@@ -336,15 +355,15 @@ details.aoda-accordion > summary {
 }
 
 .fix-all-btn:hover {
-    background: var(--vscode-button-hoverBackground);
+    background: color-mix(in srgb, var(--btn-bg) 28%, transparent);
 }
 
 .repo-summary-row {
     display: list-item;
 }
 
-.repo-summary-row .error-badge,
-.repo-folder-summary .error-badge {
+.repo-summary-row .fix-group,
+.repo-folder-summary .fix-group {
     margin-left: 8px;
     vertical-align: middle;
 }
@@ -356,9 +375,9 @@ details.aoda-accordion > summary {
 details.repo-folder-accordion > summary.repo-folder-summary {
     display: list-item;
     cursor: pointer;
-    font-size: 14.5px;
     font-weight: 600;
-    color: var(--vscode-descriptionForeground, #b0b0b0);
+    font-size: 14px;
+    color: var(--vscode-foreground, #ffffff);
     padding: 5px 0;
     outline: none;
 }
