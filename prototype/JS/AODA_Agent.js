@@ -55,7 +55,7 @@ document.addEventListener('DOMContentLoaded', () => {
             fixApplied: 'Fix applied',
             lastFix: (label) => `Last fix: ${label}`,
             fixReverted: 'Fix reverted.',
-            fixAll: (n) => `Fix All (${n})`,
+            fixAll: (n) => n > 1 ? `Fix All (${n})` : 'Fix All',
             currentPageLabel: 'the current page',
             entireRepoLabel: 'the entire repository',
             scanningPage: 'Scanning current page...',
@@ -65,13 +65,14 @@ document.addEventListener('DOMContentLoaded', () => {
             waitingScan: 'Waiting for scan results.',
             noFindings: 'No findings to display in the Agent.',
             noRepoFindings: 'No repository findings to display in the Agent. See Problems for scan diagnostics.',
-            originalCode: 'Original Code:',
+            originalCode: 'Original Code',
             suggestedFix: 'Copilot suggested fix:',
             generatingFix: 'Generating AI code suggestion...',
             sideBySide: 'Side-by-Side Preview',
             before: 'Before',
             after: 'After',
-            line: (n) => `Line ${n}`,
+            file: (name) => `File:`,
+            line: (n) => `Line ${n}:`,
             chatTitle: 'AODAgent',
             chatHistory: 'Chat History',
             chatPlaceholder: 'Ask about AODA, WCAG, or an issue...',
@@ -120,7 +121,7 @@ document.addEventListener('DOMContentLoaded', () => {
             fixApplied: 'Correction appliquée',
             lastFix: (label) => `Dernière correction : ${label}`,
             fixReverted: 'Correction annulée.',
-            fixAll: (n) => `Tout corriger (${n})`,
+            fixAll: (n) => n > 1 ? `Tout corriger (${n})` : 'Tout corriger',
             currentPageLabel: 'la page actuelle',
             entireRepoLabel: 'tout le dépôt',
             scanningPage: 'Analyse de la page en cours...',
@@ -136,7 +137,8 @@ document.addEventListener('DOMContentLoaded', () => {
             sideBySide: 'Aperçu côte à côte',
             before: 'Avant',
             after: 'Après',
-            line: (n) => `Ligne ${n}`,
+            file: (name) => `Fichier :`,
+            line: (n) => `Ligne ${n} :`,
             chatTitle: 'AODAgent',
             chatHistory: 'Historique',
             chatPlaceholder: 'Posez une question sur la AODA, les WCAG ou un problème...',
@@ -494,11 +496,18 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // 2. DYNAMIC SIDEBAR GENERATION
-    function createBadgeButton(issueIds, label) {
+    function createBadgeButton(issueIds, label, showCount = true) {
+        const group = document.createElement('span');
+        group.className = 'fix-group';
+
+        const count = document.createElement('span');
+        count.className = 'issue-count';
+        count.textContent = issueIds.length;
+
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'error-badge badge-btn';
-        btn.textContent = issueIds.length;
+        btn.textContent = t('fix');
         btn.title = currentLang === 'fr'
             ? `Cliquer pour corriger ${issueIds.length} problème(s) dans ${label}`
             : `Click to auto-fix ${issueIds.length} issue(s) in ${label}`;
@@ -507,7 +516,10 @@ document.addEventListener('DOMContentLoaded', () => {
             e.stopPropagation();
             vscode.postMessage({ command: 'batchFix', issueIds, label });
         });
-        return btn;
+
+        if (showCount && issueIds.length > 1) group.append(count);
+        group.append(btn);
+        return group;
     }
 
     function populateSidebar(liveScanResults) {
@@ -582,19 +594,33 @@ document.addEventListener('DOMContentLoaded', () => {
                 titleHeader.appendChild(createBadgeButton(titleIssueIds, title));
                 li.appendChild(titleHeader);
 
-                titleContexts.forEach(context => {
-                    const codeSnippet = document.createElement('span');
-                    codeSnippet.className = 'error-code-link';
+                const issueList = document.createElement('ul');
+                issueList.className = 'repo-issue-list';
 
-                    const cleanCode = context.originalText.trim().replace(/\s+/g, ' ');
+                titleContexts.forEach(context => {
+                    const issueItem = document.createElement('li');
+                    issueItem.className = 'repo-issue-item';
+
+                    const cleanCode = (context.originalText || '').trim().replace(/\s+/g, ' ');
                     const words = cleanCode.split(' ');
-                    codeSnippet.textContent = words.length > 7
+                    const snippet = words.length > 7
                         ? words.slice(0, 7).join(' ') + '...'
                         : cleanCode;
 
-                    codeSnippet.addEventListener('click', () => loadErrorDetails(context));
-                    li.appendChild(codeSnippet);
+                    const lineLabel = document.createElement('span');
+                    lineLabel.className = 'repo-line-num';
+                    lineLabel.textContent = t('line', context.issue.range.startLine + 1);
+
+                    const codeLink = document.createElement('span');
+                    codeLink.className = 'error-code-link';
+                    codeLink.textContent = snippet || title;
+
+                    issueItem.append(lineLabel, codeLink);
+                    issueItem.addEventListener('click', () => loadErrorDetails(context));
+                    issueList.appendChild(issueItem);
                 });
+
+                li.appendChild(issueList);
 
                 ul.appendChild(li);
             }
@@ -688,11 +714,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
                     const fileSummary = document.createElement('summary');
                     fileSummary.className = 'repo-file-summary';
+                    const fileContainer = document.createElement('span');
+
+                    const prefix = document.createElement('span');
+                    prefix.className = 'repo-line-num';
+                    prefix.textContent = t('file');
+
                     const fileLabel = document.createElement('span');
                     fileLabel.className = 'repo-file-link';
                     fileLabel.textContent = fileName;
-                    fileSummary.appendChild(fileLabel);
-                    fileSummary.appendChild(createBadgeButton(fileIssueIds, fileName));
+
+                    fileContainer.append(prefix, ' ', fileLabel);
+                    fileSummary.appendChild(fileContainer);
+                    fileSummary.appendChild(createBadgeButton(fileIssueIds, fileName, false));
                     fileDetails.appendChild(fileSummary);
 
                     const issueList = document.createElement('ul');
@@ -752,13 +786,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const issueText = getIssueText(context.issue);
         const errorDesc = document.querySelector('.error-description');
+        const displayPath = context.folderPath && context.fileName ? `${context.folderPath}/${context.fileName}` : context.issue.fileUri;
         errorDesc.innerHTML = `
             <strong>${escapeHTML(issueText.title)}</strong>
             <p>${escapeHTML(issueText.message)}</p>
             <div class="code-header">
                 <strong>${escapeHTML(t('originalCode'))}</strong>
             </div>
-            <p>${escapeHTML(context.issue.fileUri)} · ${escapeHTML(t('line', context.issue.range.startLine + 1))}</p>
+            <p>${activeTab === 'page' ? '' : `${escapeHTML(displayPath)} · `}${escapeHTML(t('line', context.issue.range.startLine + 1))}</p>
             <div class="code-block original-code clickable-code" role="button" tabindex="0" title="${escapeHTML(currentLang === 'fr' ? 'Cliquer pour ouvrir dans l’éditeur' : 'Click to jump to line in editor')}">${escapeHTML(context.originalText)}</div>
         `;
         const originalCodeBlock = errorDesc.querySelector?.('.original-code');
